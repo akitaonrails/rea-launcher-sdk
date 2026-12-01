@@ -728,7 +728,9 @@ unsafe extern "system" fn acquire(this: This) -> HRESULT {
     unsafe {
         with(this, hr::GENERIC, |view| {
             let code = view.acquire();
-            log!("Acquire: {code:#x}");
+            if code != hr::FALSE {
+                log!("Acquire: {code:#x}");
+            }
             code
         })
     }

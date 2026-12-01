@@ -9,8 +9,33 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.12.8] - 2026-12-01
+
+### Added
+
+- `rea_launcher_win32::gpu::prefer_high_dpi`: writes `~ HIGHDPIAWARE` under
+  `HKCU\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers`
+  unless the player already set a compatibility layer on the executable, so
+  legacy DirectX games without a DPI manifest read physical screen dimensions
+  from `GetSystemMetrics` on scaled Windows desktops (rea-colin-mcrae#7,
+  rea-colin-mcrae#9).
+
 ### Fixed
 
+- `rea_launcher_dinput`: `DirectInput8Create` now wraps into a local pointer
+  and writes the game's `*out` slot once at the end, closing a race where a
+  background thread polling the game's global `IDirectInput8A*` (such as
+  `OutRun2006Tweaks`'s hotplug thread) could observe and call an unwrapped
+  pointer while it was being released (rea-outrun-2006#7).
+- `rea_launcher_dinput`: `Acquire` no longer logs `Acquire: 0x1` (`S_FALSE`)
+  every frame for games that re-acquire on each input tick.
+- `rea_launcher_ui::hub`: clicking the window close button a second time while
+  a session is stopping (or waiting 5 seconds if teardown hangs) now lets the
+  window close instead of cancelling `WM_CLOSE` indefinitely
+  (rea-teknoparrot-wangan-series#4).
+- `ci.yml`, `compat.yml`, `launcher-ci.yml`: `apt_get` leaves stalled Azure
+  mirrors after 5 minutes on the first attempt and runs `dpkg --configure -a`
+  before retrying so interrupted unpacks recover cleanly.
 - `upstream-watch.yml`: when a pinned GitHub release is marked `prerelease`
   upstream (or the repository publishes only pre-releases), compare against
   the newest non-draft release instead of `/releases/latest`, avoiding false

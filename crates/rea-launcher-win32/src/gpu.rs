@@ -4,6 +4,11 @@
 //!   (`GpuPreference=2;` under `UserGpuPreferences`), for laptops with two
 //!   GPUs. Same in CMR3/CMR4/SRR/OR; under Wine the Linux helper's GPU
 //!   environment does this instead.
+//! - [`prefer_high_dpi`]: Windows' per-program "Override high DPI scaling
+//!   behavior -> Application" flag (`~ HIGHDPIAWARE` under
+//!   `AppCompatFlags\Layers`), so old DirectX games without a DPI manifest
+//!   read physical screen dimensions from `GetSystemMetrics` on >100% scaled
+//!   desktops instead of creating a small top-left virtualized window.
 //! - [`prefer_glx`]: Wine `UseEGL = N`. Wine 11 draws OpenGL through EGL by
 //!   default, and where the driver has no EGL for X11 (NVIDIA without
 //!   egl-x11) that falls back to software; GLX reaches the GPU. The settings
@@ -26,6 +31,17 @@ pub fn prefer_fast_gpu(exe: &Path) -> Result<bool, Error> {
         r"Software\Microsoft\DirectX\UserGpuPreferences",
     )?
     .set_string_if_missing(&exe.display().to_string(), "GpuPreference=2;")
+}
+
+/// Marks `exe` as DPI-aware (`~ HIGHDPIAWARE`) in Windows' per-user
+/// compatibility layers unless the player already set a layer on `exe`;
+/// true when it wrote.
+pub fn prefer_high_dpi(exe: &Path) -> Result<bool, Error> {
+    Key::create(
+        Hive::CurrentUser,
+        r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers",
+    )?
+    .set_string_if_missing(&exe.display().to_string(), "~ HIGHDPIAWARE")
 }
 
 /// Under Wine: OpenGL through GLX unless `UseEGL` is set; true when it wrote.
@@ -183,5 +199,31 @@ mod tests {
             matches!(outcome, Glx::Restarted { exit_code: 0 }),
             "{outcome:?}"
         );
+    }
+
+    #[test]
+    fn prefer_high_dpi_writes_once_and_keeps_player_choice() {
+        use crate::reg::{Hive, Key};
+        let exe = Path::new(r"C:\rea-test\Rally.exe");
+        let name = exe.display().to_string();
+        let key = Key::create(
+            Hive::CurrentUser,
+            r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers",
+        )
+        .unwrap();
+        key.delete_value(&name).unwrap();
+
+        assert!(prefer_high_dpi(exe).unwrap());
+        assert_eq!(
+            key.string(&name).unwrap().as_deref(),
+            Some("~ HIGHDPIAWARE")
+        );
+        assert!(!prefer_high_dpi(exe).unwrap());
+
+        key.set_string(&name, "~ RUNASADMIN").unwrap();
+        assert!(!prefer_high_dpi(exe).unwrap());
+        assert_eq!(key.string(&name).unwrap().as_deref(), Some("~ RUNASADMIN"));
+
+        key.delete_value(&name).unwrap();
     }
 }

@@ -6,7 +6,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const STOP_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CloseState {
+    Open,
+    Stopping(Instant),
+    Closing,
+}
 
 use eframe::egui::{self, TextureHandle};
 use rea_launcher::cfg::OptionSpec;
@@ -91,8 +100,9 @@ pub struct HubApp<B: HubBackend> {
     pub(crate) extra_note: Option<Note>,
     /// The monitor's size in pixels, once known (for the looks).
     pub(crate) screen: Option<(u32, u32)>,
-    /// The window was closed while a game ran: close once it has stopped.
-    close_after_stop: bool,
+    /// The window was closed while a game ran: stop first, or force-close
+    /// if closed a second time or if teardown exceeds [`STOP_CLOSE_TIMEOUT`].
+    pub(crate) close_after_stop: CloseState,
     /// The last tile clicked and when: a second click on the same tile
     /// soon after plays (egui's double click counts any two widgets).
     last_tile_click: Option<(usize, f64)>,
@@ -174,7 +184,7 @@ impl<B: HubBackend> HubApp<B> {
             extra_typed: String::new(),
             extra_note: None,
             screen: None,
-            close_after_stop: false,
+            close_after_stop: CloseState::Open,
             last_tile_click: None,
             controls: ControlsView::default(),
             pad_testing: false,
@@ -672,11 +682,23 @@ impl<B: HubBackend> HubApp<B> {
             return;
         };
         if ctx.input(|i| i.viewport().close_requested()) {
-            // closing the window must not leave the game behind: stop it,
-            // then close
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            run.stop.store(true, Ordering::SeqCst);
-            self.close_after_stop = true;
+            match self.close_after_stop {
+                CloseState::Open => {
+                    // closing the window must not leave the game behind: stop it,
+                    // then close (a second close lets the player out if teardown hangs)
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    run.stop.store(true, Ordering::SeqCst);
+                    self.close_after_stop = CloseState::Stopping(Instant::now());
+                }
+                CloseState::Stopping(_) | CloseState::Closing => {
+                    self.close_after_stop = CloseState::Closing;
+                }
+            }
+        } else if matches!(self.close_after_stop, CloseState::Stopping(t) if t.elapsed() >= STOP_CLOSE_TIMEOUT)
+        {
+            self.close_after_stop = CloseState::Closing;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
         }
         let ended = loop {
             match run.progress.try_recv() {
@@ -697,7 +719,10 @@ impl<B: HubBackend> HubApp<B> {
         self.running = None;
         self.backend.ended();
         self.ended(game, started, r);
-        if std::mem::take(&mut self.close_after_stop) {
+        if !matches!(
+            std::mem::replace(&mut self.close_after_stop, CloseState::Open),
+            CloseState::Open
+        ) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

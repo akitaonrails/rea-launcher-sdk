@@ -752,6 +752,40 @@ fn closing_the_window_stops_the_game_first_then_closes() {
 }
 
 #[test]
+fn closing_a_second_time_or_after_timeout_lets_the_window_close_when_stuck() {
+    let (_t, mut h) = hub_with("close-stuck", &[1]);
+    select(&mut h, 1);
+    let (tx, _stopped) = scripted(&mut h);
+    click_button(&mut h, "Play");
+    tx.send(Step::Playing).unwrap();
+    wait_says(&mut h, "is running");
+
+    // First close cancels and asks the session to stop.
+    testing::request_close(&mut h);
+    h.run_steps(1);
+    assert!(testing::commands(&h).contains(&ViewportCommand::CancelClose));
+
+    // A second close while the session is still stuck does not cancel close.
+    testing::request_close(&mut h);
+    h.run_steps(1);
+    assert!(
+        !testing::commands(&h).contains(&ViewportCommand::CancelClose),
+        "second close is not cancelled"
+    );
+
+    // Timeout path: if the user only clicked close once and 5s pass, Close is sent.
+    h.state_mut().close_after_stop = super::app::CloseState::Stopping(
+        std::time::Instant::now() - std::time::Duration::from_secs(6),
+    );
+    h.run_steps(1);
+    assert!(
+        testing::commands(&h).contains(&ViewportCommand::Close),
+        "timeout forces Close when teardown hangs"
+    );
+    let _ = tx.send(Step::End(Ok(())));
+}
+
+#[test]
 fn the_keyboard_moves_between_tiles_and_pages() {
     let (_t, mut h) = hub("keys");
     press(&mut h, egui::Key::ArrowRight);

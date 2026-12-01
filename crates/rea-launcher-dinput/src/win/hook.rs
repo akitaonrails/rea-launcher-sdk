@@ -162,23 +162,33 @@ unsafe extern "system" fn direct_input8_create(
     }
     // SAFETY: the function the import held, of this type.
     let original: Create = unsafe { std::mem::transmute::<usize, Create>(original) };
-    // SAFETY: the game's own arguments, passed on.
-    let code = unsafe { original(instance, version, riid, out, outer) };
-    // SAFETY: the game's IID and out pointer, checked before use.
+    let mut raw: *mut c_void = std::ptr::null_mut();
+    let target = if out.is_null() { out } else { &raw mut raw };
+    // SAFETY: the game's own arguments, into `raw` first so `*out` is never
+    // briefly populated with an unwrapped pointer that is then released.
+    let code = unsafe { original(instance, version, riid, target, outer) };
+    // SAFETY: the game's IID, checked before use.
     let ansi = unsafe { riid.as_ref() }.is_some_and(|iid| same(iid, &IID_DIRECTINPUT8A));
-    if !hr::ok(code) || out.is_null() || !outer.is_null() || !ansi {
+    if !hr::ok(code) || out.is_null() || raw.is_null() || !outer.is_null() || !ansi {
+        if !out.is_null() && hr::ok(code) {
+            // SAFETY: `out` is non-null and `original` succeeded into `raw`.
+            unsafe { *out = raw };
+        }
         log!("DirectInput8Create {version:#x}: passed through ({code:#x})");
         return code;
     }
-    // SAFETY: a new IDirectInput8A, which the game's reference keeps
-    // alive until the wrapper (with a reference of its own) replaces it.
-    unsafe {
-        let made = *out;
-        if let Some(wrapper) = guard(None, || di8::wrap(made)) {
-            *out = wrapper;
-            let unknown = &**made.cast::<*const super::com::UnknownVtbl>();
-            (unknown.release)(made);
+    // SAFETY: `raw` is a fresh `IDirectInput8A` not yet visible in `*out`;
+    // the wrapper takes its own reference before `raw`'s is released.
+    let result = unsafe {
+        if let Some(wrapper) = guard(None, || di8::wrap(raw)) {
+            let unknown = &**raw.cast::<*const super::com::UnknownVtbl>();
+            (unknown.release)(raw);
+            wrapper
+        } else {
+            raw
         }
-    }
+    };
+    // SAFETY: `out` is non-null; published in one write once ready.
+    unsafe { *out = result };
     code
 }

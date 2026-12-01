@@ -328,6 +328,15 @@ grep -q '^first changed.*multi-2-linux.tar.xz' "$r" && ok "upstream watch: a pre
 grep -q '^pre unchanged (v0.2.22)' "$T/out" && ! grep -q '^pre' "$r" && ok "upstream watch: a pre-release pin compares the newest non-draft release instead of an older /releases/latest" \
   || bad "upstream watch: pre-release pin: $(cat "$r" "$T/out")"
 
+# Every apt_get retry repairs interrupted dpkg state and leaves Azure after 5m.
+for wf in ci.yml compat.yml launcher-ci.yml; do
+  defs=$(grep -c 'apt_get()' "$WF/$wf")
+  repairs=$(grep -c 'dpkg --configure -a' "$WF/$wf")
+  [ "$defs" -gt 0 ] && [ "$defs" = "$repairs" ] && ! grep -q 'timeout 900' "$WF/$wf" \
+    && ok "apt_get ($wf): $defs helper(s) repair dpkg and avoid 15m Azure stalls" \
+    || bad "apt_get ($wf): defs=$defs repairs=$repairs"
+done
+
 # No status-swallowing "check && echo" anywhere in the workflows.
 if grep -n '&& echo' "$WF"/*.yml; then bad "no '&& echo' checks in workflows"; else ok "no '&& echo' checks in workflows"; fi
 

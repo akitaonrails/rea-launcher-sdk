@@ -574,6 +574,11 @@ mod game {
                         .collect();
                     println!("reset={code:#x}:{}", started.join(","));
                 }
+                "acquire" => {
+                    let code =
+                        method::<unsafe extern "system" fn(This) -> HRESULT>(device, 7)(device);
+                    println!("acquire_again={code:#x}");
+                }
                 "unacquire" => {
                     let code =
                         method::<unsafe extern "system" fn(This) -> HRESULT>(device, 8)(device);

@@ -768,8 +768,9 @@ fn the_log_says_what_happened_when_asked() {
         Some(&format!("{FAKE_WHEEL}log = on\n")),
         false,
         &[],
-        &["read"],
+        &["acquire", "acquire", "read"],
     );
+    assert_eq!(r.all("acquire_again"), ["0x1", "0x1"]);
     let log = std::fs::read_to_string(r.dir.join(rea_dinput::log::FILE)).unwrap();
     for line in [
         "mode auto",
@@ -780,6 +781,10 @@ fn the_log_says_what_happened_when_asked() {
     ] {
         assert!(log.contains(line), "{line}: {log}");
     }
+    assert!(
+        !log.contains("Acquire: 0x1"),
+        "repeated per-frame S_FALSE Acquire calls do not flood the log: {log}"
+    );
     let quiet = run("quiet", Some(FAKE_WHEEL), false, &[], &[]);
     assert!(!quiet.dir.join(rea_dinput::log::FILE).exists());
 }
