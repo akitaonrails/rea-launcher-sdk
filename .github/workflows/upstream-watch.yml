@@ -77,11 +77,24 @@ jobs:
             # by checksum: a commit or tag archive of the same release hashes
             # differently and would be reported as an update every week
             # (CMR3's vkBasalt). launcher-check's watch-pins rule says so too.
-            case $(pin_url "$name" 2>/dev/null) in
+            purl=$(pin_url "$name" 2>/dev/null)
+            case $purl in
               "https://github.com/$repo/releases/download/"*) ;;
               *) skip "$name: the pin is not a release file of $repo, so its checksum can't be compared; pin the file the release uploads"; continue ;;
             esac
-            latest=$(gh api "repos/$repo/releases/latest") || { skip "$name: cannot read the latest release of $repo"; continue; }
+            # When the pin itself targets a pre-release (or the repo has only
+            # pre-releases), /releases/latest returns an older stable tag or
+            # 404 (e.g. PS2Homebrew-arcade/pcsx2x6 v0.2.22 vs v0.2.20); use
+            # the newest non-draft release instead.
+            ptag=${purl#"https://github.com/$repo/releases/download/"}
+            ptag=${ptag%%/*}
+            is_pre=$(gh api "repos/$repo/releases/tags/$ptag" --jq '.prerelease // false' 2>/dev/null || echo false)
+            if [ "$is_pre" = "true" ]; then
+              latest=$(gh api "repos/$repo/releases?per_page=10" --jq '[.[] | select(.draft == false)][0] // empty')
+            else
+              latest=$(gh api "repos/$repo/releases/latest" 2>/dev/null || gh api "repos/$repo/releases?per_page=10" --jq '[.[] | select(.draft == false)][0] // empty')
+            fi
+            [ -n "${latest:-}" ] || { skip "$name: cannot read the latest release of $repo"; continue; }
             tag=$(printf '%s' "$latest" | jq -r .tag_name)
             # A pattern without * is a prefix; * matches anything, every
             # other character only itself.

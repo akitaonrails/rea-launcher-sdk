@@ -274,18 +274,35 @@ arch https://github.com/up/arch/archive/0123abcd.tar.gz $(printf 'archive\n' | s
 newer https://github.com/up/newer/releases/download/v1/newer-1.zip $same
 zip https://github.com/up/multi/releases/download/v1/multi-1-windows.zip $same
 first https://github.com/up/multi/releases/download/v1/multi-1-windows.zip $same
+pre https://github.com/up/pre/releases/download/v0.2.22/pre-v0.2.22.zip $same
 PINS
-# multi uploads its Linux tarball before the Windows zip both pins are of.
-printf 'tool up/tool tool-\narch up/arch arch-\nnewer up/newer newer-\nzip up/multi multi-*-windows.zip\nfirst up/multi multi-\n' > "$U/packaging/upstream-watch.txt"
+# multi uploads its Linux tarball before the Windows zip both pins are of;
+# pre pins a pre-release (v0.2.22) while /releases/latest returns v0.2.20.
+printf 'tool up/tool tool-\narch up/arch arch-\nnewer up/newer newer-\nzip up/multi multi-*-windows.zip\nfirst up/multi multi-\npre up/pre pre-v0.2.22.zip\n' > "$U/packaging/upstream-watch.txt"
 cat > "$U/bin/gh" <<'FAKE'
 #!/bin/sh
-# gh api repos/OWNER/REPO/releases/latest
-repo=${2#repos/}; repo=${repo%/releases/latest}; n=${repo#*/}
-if [ "$n" = multi ]; then
-  printf '{"tag_name":"v2","assets":[{"name":"multi-2-linux.tar.xz","browser_download_url":"https://github.com/up/multi/releases/download/v2/multi-2-linux.tar.xz"},{"name":"multi-2-windows.zip","browser_download_url":"https://github.com/up/multi/releases/download/v2/multi-2-windows.zip"}]}\n'
-else
-  printf '{"tag_name":"v2","assets":[{"name":"%s-2.zip","browser_download_url":"https://github.com/%s/releases/download/v2/%s-2.zip"}]}\n' "$n" "$repo" "$n"
-fi
+# gh api <endpoint> [--jq <expr>]
+ep=$2
+jq_expr=''
+if [ "${3:-}" = "--jq" ]; then jq_expr=$4; fi
+out=$(
+  case $ep in
+    repos/up/pre/releases/tags/v0.2.22)
+      printf '{"tag_name":"v0.2.22","prerelease":true}\n' ;;
+    repos/*/releases/tags/*)
+      printf '{"tag_name":"v1","prerelease":false}\n' ;;
+    repos/up/pre/releases\?per_page=*)
+      printf '[{"tag_name":"v0.2.22","draft":false,"prerelease":true,"assets":[{"name":"pre-v0.2.22.zip","browser_download_url":"https://github.com/up/pre/releases/download/v0.2.22/pre-v0.2.22.zip"}]},{"tag_name":"v0.2.20","draft":false,"prerelease":false,"assets":[{"name":"pre-v0.2.20.zip","browser_download_url":"https://github.com/up/pre/releases/download/v0.2.20/pre-v0.2.20.zip"}]}]\n' ;;
+    repos/up/pre/releases/latest)
+      printf '{"tag_name":"v0.2.20","assets":[{"name":"pre-v0.2.20.zip","browser_download_url":"https://github.com/up/pre/releases/download/v0.2.20/pre-v0.2.20.zip"}]}\n' ;;
+    repos/up/multi/releases/latest)
+      printf '{"tag_name":"v2","assets":[{"name":"multi-2-linux.tar.xz","browser_download_url":"https://github.com/up/multi/releases/download/v2/multi-2-linux.tar.xz"},{"name":"multi-2-windows.zip","browser_download_url":"https://github.com/up/multi/releases/download/v2/multi-2-windows.zip"}]}\n' ;;
+    repos/*/releases/latest)
+      repo=${ep#repos/}; repo=${repo%/releases/latest}; n=${repo#*/}
+      printf '{"tag_name":"v2","assets":[{"name":"%s-2.zip","browser_download_url":"https://github.com/%s/releases/download/v2/%s-2.zip"}]}\n' "$n" "$repo" "$n" ;;
+  esac
+)
+if [ -n "$jq_expr" ]; then printf '%s' "$out" | jq -r "$jq_expr"; else printf '%s\n' "$out"; fi
 FAKE
 cat > "$U/bin/curl" <<FAKE
 #!/bin/sh
@@ -308,6 +325,8 @@ grep -q '^zip unchanged' "$T/out" && ! grep -q '^zip' "$r" && ok "upstream watch
   || bad "upstream watch: a * pattern: $(cat "$r" "$T/out")"
 grep -q '^first changed.*multi-2-linux.tar.xz' "$r" && ok "upstream watch: a prefix compares the first matching file" \
   || bad "upstream watch: prefix: $(cat "$r" "$T/out")"
+grep -q '^pre unchanged (v0.2.22)' "$T/out" && ! grep -q '^pre' "$r" && ok "upstream watch: a pre-release pin compares the newest non-draft release instead of an older /releases/latest" \
+  || bad "upstream watch: pre-release pin: $(cat "$r" "$T/out")"
 
 # No status-swallowing "check && echo" anywhere in the workflows.
 if grep -n '&& echo' "$WF"/*.yml; then bad "no '&& echo' checks in workflows"; else ok "no '&& echo' checks in workflows"; fi

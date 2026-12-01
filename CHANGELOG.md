@@ -9,6 +9,14 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+### Fixed
+
+- `upstream-watch.yml`: when a pinned GitHub release is marked `prerelease`
+  upstream (or the repository publishes only pre-releases), compare against
+  the newest non-draft release instead of `/releases/latest`, avoiding false
+  weekly alerts against older stable tags (rea-teknoparrot-wangan-series#11,
+  #12).
+
 ## [0.12.7] - 2026-11-22
 
 ### Added
