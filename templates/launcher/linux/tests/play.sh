@@ -9,6 +9,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/@ID@-play-test.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 export HOME=$T
 unset XDG_CONFIG_HOME GAMESCOPE_WAYLAND_DISPLAY DRI_PRIME __NV_PRIME_RENDER_OFFLOAD \
+  __GLX_VENDOR_LIBRARY_NAME LIBGL_ALWAYS_SOFTWARE __VK_LAYER_NV_optimus \
   WINEDLLOVERRIDES @PREFIX@_LAUNCHER @PREFIX@_WAIT @PREFIX@_GPU 2>/dev/null
 fails=0
 ok() { echo "ok   $1"; }

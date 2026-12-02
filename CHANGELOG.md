@@ -9,6 +9,19 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.12.9] - 2026-12-02
+
+### Fixed
+
+- `shell/rea-play.sh`: `rea_gpu_env` now respects caller-supplied
+  `__GLX_VENDOR_LIBRARY_NAME`, `LIBGL_ALWAYS_SOFTWARE`, and
+  `__VK_LAYER_NV_optimus` instead of overwriting them with NVIDIA PRIME render
+  offload (`__GLX_VENDOR_LIBRARY_NAME=nvidia`), so Mesa software OpenGL
+  fallbacks work for the Wine settings window on NVIDIA hosts
+  (rea-outrun-2006#8).
+- `ci.yml`, `compat.yml`, `launcher-ci.yml`: `apt_get` mirror fallback also
+  rewrites `/etc/apt/apt-mirrors.txt` when present on EC2 Ubuntu runners.
+
 ## [0.12.8] - 2026-12-01
 
 ### Added

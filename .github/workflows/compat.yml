@@ -106,6 +106,7 @@ jobs:
               echo "::warning::apt-get $1 failed or timed out (try $try); retrying on archive.ubuntu.com"
               sudo dpkg --configure -a || true
               sudo sed -i 's#http://azure.archive.ubuntu.com/ubuntu#http://archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null || true
+              [ ! -f /etc/apt/apt-mirrors.txt ] || printf 'http://archive.ubuntu.com/ubuntu/\n' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null || true
               timeout 300 sudo apt-get -o Acquire::Retries=3 update || true
             done
             return 1

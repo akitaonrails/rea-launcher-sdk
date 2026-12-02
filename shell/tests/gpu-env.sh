@@ -42,6 +42,9 @@ prime "AMD only" amd ""
 prime "no GPUs listed" none ""
 DRI_PRIME=0 prime "the player's DRI_PRIME wins" inamd ""
 __NV_PRIME_RENDER_OFFLOAD=0 prime "the player's NVIDIA offload choice wins" laptop "" yes
+__GLX_VENDOR_LIBRARY_NAME=mesa prime "the player's GLX vendor choice wins over NVIDIA offload" nv "" yes
+LIBGL_ALWAYS_SOFTWARE=1 prime "the player's software OpenGL choice wins over NVIDIA offload" nv "" yes
+__VK_LAYER_NV_optimus=0 prime "the player's optimus layer choice wins over NVIDIA offload" laptop "" yes
 echo garbage > "$T/apu/class/drm/card0/device/mem_info_vram_total"
 prime "unreadable VRAM counts as none" apu "DRI_PRIME=1"
 
@@ -78,7 +81,7 @@ pin "/etc and /usr/share ICD dirs both count" "$T/etc $T/usr" "$T/nvpci" \
 echo '{}' > "$T/usr/nvidia_icd.i686.json"
 got=$(REA_ICD_DIRS="$T/etc $T/usr" REA_SYSFS=$T/nvpci rea_gpu_env)
 contains "every NVIDIA json is listed" "$got" "VK_DRIVER_FILES=$T/etc/nvidia_icd.json:$T/usr/nvidia_icd.i686.json "
-for preset in VK_ICD_FILENAMES VK_DRIVER_FILES DRI_PRIME __NV_PRIME_RENDER_OFFLOAD; do
+for preset in VK_ICD_FILENAMES VK_DRIVER_FILES DRI_PRIME __NV_PRIME_RENDER_OFFLOAD __GLX_VENDOR_LIBRARY_NAME LIBGL_ALWAYS_SOFTWARE __VK_LAYER_NV_optimus; do
   got=$(export "$preset=already"; fresh "REA_APP=t REA_GPU_ICD_PIN=1 REA_ICD_DIRS=$T/hybrid REA_SYSFS=$T/nvpci" 'REA_TEST=1 REA_ICD_DIRS=$T/hybrid REA_SYSFS=$T/nvpci; rea_gpu_env')
   check "the caller's $preset wins" "$got" ""
 done
