@@ -28,7 +28,7 @@ use rea_launcher::pad;
 use rea_launcher::wheel::pad_map::{CAPTURE_TIMEOUT_MS, Capture, PadCapture};
 
 use super::backend::{
-    ControlsView, ExtraPage, HubBackend, HubForm, Note, Progress, Reporter, Stage,
+    ControlsView, ExtraPage, HubBackend, HubForm, Note, Progress, Reporter, Stage, WheelCapture,
 };
 use super::paint::edit_text;
 use super::{HubSpec, theme};
@@ -115,6 +115,8 @@ pub struct HubApp<B: HubBackend> {
     /// The page the last frame showed (opening Controls starts the test).
     last_page: Page,
     pub(crate) capture: Option<Capturing>,
+    /// Active wheel rebind `(n, prompt)`, where `n` indexes `rebindable`.
+    pub(crate) wheel_capture: Option<(usize, String)>,
     /// The last rebind or reset.
     pub(crate) binding_note: Option<Note>,
 }
@@ -191,6 +193,7 @@ impl<B: HubBackend> HubApp<B> {
             combo: false,
             last_page: Page::Hub,
             capture: None,
+            wheel_capture: None,
             binding_note: None,
             spec,
             backend,
@@ -458,6 +461,37 @@ impl<B: HubBackend> HubApp<B> {
             return vec![];
         }
         let pads = self.pad_for_menu(pads, ctx);
+        if self.wheel_capture.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(16));
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.backend.cancel_wheel_rebind();
+                self.wheel_capture = None;
+                self.binding_note = Some(Note::ok("Not changed."));
+                return vec![];
+            }
+            let now_ms = (ctx.input(|i| i.time) * 1000.0) as u64;
+            match self.backend.tick_wheel_rebind(now_ms) {
+                WheelCapture::Waiting(prompt) => {
+                    if let Some((_, p)) = &mut self.wheel_capture {
+                        *p = prompt;
+                    }
+                }
+                WheelCapture::Done(note) => {
+                    self.wheel_capture = None;
+                    self.log.line(&format!("controls: {}", note.text));
+                    self.binding_note = Some(note);
+                }
+                WheelCapture::TimedOut => {
+                    self.wheel_capture = None;
+                    self.binding_note = Some(Note::ok("No input detected: not changed."));
+                }
+                WheelCapture::Cancelled => {
+                    self.wheel_capture = None;
+                    self.binding_note = Some(Note::ok("Wheel disconnected: not changed."));
+                }
+            }
+            return vec![];
+        }
         if self.capture.is_some() {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.capture = None;
@@ -505,8 +539,14 @@ impl<B: HubBackend> HubApp<B> {
         if self.model.page != self.last_page {
             self.last_page = self.model.page;
             self.capture = None;
+            if self.wheel_capture.take().is_some() {
+                self.backend.cancel_wheel_rebind();
+            }
             self.binding_note = None;
             self.pad_testing = self.model.page == Page::Controls;
+        }
+        if self.wheel_capture.is_some() {
+            return vec![];
         }
         let Some((bits, held)) = self.backend.pad_now() else {
             self.capture = None;
@@ -594,11 +634,21 @@ impl<B: HubBackend> HubApp<B> {
             Effect::SubmitExtra => self.submit_extra(),
             Effect::Rebind(n) => {
                 self.binding_note = None;
-                self.capture = Some(Capturing {
-                    n,
-                    cap: PadCapture::default(),
-                    remaining_ms: CAPTURE_TIMEOUT_MS,
-                });
+                if self.backend.wheel_rebind_active() {
+                    self.capture = None;
+                    let row = self.backend.rebindable().get(n).copied();
+                    match row.and_then(|r| self.backend.start_wheel_rebind(r)) {
+                        Some(prompt) => self.wheel_capture = Some((n, prompt)),
+                        None => self.binding_note = Some(Note::error("That row can't be changed.")),
+                    }
+                } else {
+                    self.wheel_capture = None;
+                    self.capture = Some(Capturing {
+                        n,
+                        cap: PadCapture::default(),
+                        remaining_ms: CAPTURE_TIMEOUT_MS,
+                    });
+                }
             }
             Effect::ResetBindings => {
                 let note = self.backend.reset_bindings();

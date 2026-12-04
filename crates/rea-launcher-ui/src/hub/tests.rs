@@ -244,6 +244,10 @@ struct Fake {
     /// Layout rows the player can change, and the changes asked for.
     rebindable: Vec<usize>,
     rebinds: Vec<(usize, rea_launcher::wheel::PadInput)>,
+    wheel_active: bool,
+    wheel_next: Option<WheelCapture>,
+    wheel_started: Vec<usize>,
+    wheel_cancelled: usize,
     resets: usize,
     extra_reads: std::cell::Cell<usize>,
     ended: usize,
@@ -263,6 +267,10 @@ impl Fake {
             pad_now: None,
             rebindable: Vec::new(),
             rebinds: Vec::new(),
+            wheel_active: false,
+            wheel_next: None,
+            wheel_started: Vec::new(),
+            wheel_cancelled: 0,
             resets: 0,
             extra_reads: std::cell::Cell::new(0),
             ended: 0,
@@ -380,6 +388,24 @@ impl HubBackend for Fake {
     fn reset_bindings(&mut self) -> Note {
         self.resets += 1;
         Note::ok("Back to the launcher's layout.")
+    }
+    fn wheel_rebind_active(&self) -> bool {
+        self.wheel_active
+    }
+    fn start_wheel_rebind(&mut self, row: usize) -> Option<String> {
+        self.wheel_started.push(row);
+        Some(format!(
+            "Press the wheel control for {} (10 s). Esc: keep it as it is.",
+            self.controls.layout[row].0
+        ))
+    }
+    fn tick_wheel_rebind(&mut self, _now_ms: u64) -> WheelCapture {
+        self.wheel_next
+            .clone()
+            .unwrap_or_else(|| WheelCapture::Waiting("Waiting on wheel input (9 s).".into()))
+    }
+    fn cancel_wheel_rebind(&mut self) {
+        self.wheel_cancelled += 1;
     }
     fn extra(&self, game: usize) -> Option<ExtraPage> {
         // counted: the window must not ask every frame
@@ -906,6 +932,55 @@ fn a_binding_waits_for_the_next_press_and_reset_goes_back() {
     click_button(&mut h, "Reset");
     assert_eq!(h.state().backend().resets, 1);
     assert!(says(&h, "Back to the launcher's layout."));
+}
+
+#[test]
+fn wheel_layout_remaps_steering_and_high_buttons_and_cancels_on_escape() {
+    let (t, mut h) = hub("wheel-rebind");
+    {
+        let b = h.state_mut().backend_mut();
+        b.controls = ControlsView {
+            devices: vec![Device {
+                name: "MOZA R3".into(),
+                kind: rea_launcher::wheel::Kind::Wheel,
+            }],
+            driver: Some(0),
+            layout: vec![
+                ("Steer".into(), "AXIS 1".into()),
+                ("Gas".into(), "AXIS 2".into()),
+                ("Start".into(), "BUTTON 8".into()),
+            ],
+            layout_note: "Click any axis or button above to remap it on your wheel.".into(),
+            ..ControlsView::default()
+        };
+        b.pad_now = Some((0, None));
+        b.wheel_active = true;
+        b.rebindable = vec![0, 1, 2];
+        b.pads = vec![Input::NextTab];
+    }
+    h.run_steps(3);
+    assert_eq!(h.state().model().page, Page::Controls);
+    h.get_by_role_and_label(Role::Button, "Steer: AXIS 1. Change")
+        .click();
+    h.run_steps(2);
+    assert_eq!(h.state().backend().wheel_started, [0]);
+    assert!(says(&h, "Waiting on wheel input (9 s)."));
+    h.state_mut().backend_mut().controls.layout[0].1 = "AXIS 3".into();
+    h.state_mut().backend_mut().wheel_next =
+        Some(WheelCapture::Done(Note::ok("Steer: AXIS 3. Saved.")));
+    h.run_steps(2);
+    assert!(says(&h, "Steer: AXIS 3. Saved."));
+    assert!(log_of(&t).contains("controls: Steer: AXIS 3. Saved."));
+
+    // High wheel button (above 32) remap and Esc cancellation.
+    h.state_mut().backend_mut().wheel_next = None;
+    h.get_by_role_and_label(Role::Button, "Start: BUTTON 8. Change")
+        .click();
+    h.run_steps(2);
+    assert_eq!(h.state().backend().wheel_started, [0, 2]);
+    press(&mut h, egui::Key::Escape);
+    assert_eq!(h.state().backend().wheel_cancelled, 1);
+    assert!(says(&h, "Not changed."));
 }
 
 #[test]

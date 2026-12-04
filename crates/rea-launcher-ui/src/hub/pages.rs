@@ -852,14 +852,21 @@ impl<B: HubBackend> HubApp<B> {
             pos2(split, bottom),
         );
         pen.card(lay);
-        let y = pen.card_heading(lay, "Pad layout") + 10.0;
+        let layout_heading = if self.backend.wheel_rebind_active() {
+            "Wheel layout"
+        } else {
+            "Pad layout"
+        };
+        let y = pen.card_heading(lay, layout_heading) + 10.0;
         let ix = lay.left() + 20.0;
         let colw = (lay.width() - 40.0) / 2.0;
         let rebindable = self.backend.rebindable();
         for (k, (what, keys)) in c.layout.iter().enumerate() {
             let at = pos2(ix + (k / 6) as f32 * colw, y + (k % 6) as f32 * 28.0);
             let binding = rebindable.iter().position(|&row| row == k);
-            let waiting = binding.is_some() && self.capture.as_ref().map(|c| c.n) == binding;
+            let waiting = binding.is_some()
+                && (self.capture.as_ref().map(|c| c.n) == binding
+                    || self.wheel_capture.as_ref().map(|(n, _)| *n) == binding);
             let shown = if waiting { "?" } else { keys.as_str() };
             let kf = semibold(size::NOTE);
             let kw = pen.width(shown, kf.clone()) + 14.0;
@@ -931,8 +938,12 @@ impl<B: HubBackend> HubApp<B> {
             }
             note_w -= 140.0;
         }
-        match (&self.capture, &self.binding_note) {
-            (Some(cap), _) => {
+        match (&self.wheel_capture, &self.capture, &self.binding_note) {
+            (Some((_, prompt)), _, _) => {
+                let nr = pen.wrapped(note_at, prompt, body(size::NOTE), t.ink, note_w);
+                pen.say("binding-wait", nr, prompt);
+            }
+            (None, Some(cap), _) => {
                 let what = rebindable
                     .get(cap.n)
                     .and_then(|&row| c.layout.get(row))
@@ -944,12 +955,12 @@ impl<B: HubBackend> HubApp<B> {
                 let nr = pen.wrapped(note_at, &words, body(size::NOTE), t.ink, note_w);
                 pen.say("binding-wait", nr, &words);
             }
-            (None, Some(note)) => {
+            (None, None, Some(note)) => {
                 let color = if note.error { t.error } else { t.ink };
                 let nr = pen.wrapped(note_at, &note.text, body(size::NOTE), color, note_w);
                 pen.say("binding-note", nr, &note.text);
             }
-            (None, None) => {
+            (None, None, None) => {
                 pen.wrapped(note_at, &c.layout_note, body(size::NOTE), t.muted, note_w);
             }
         }

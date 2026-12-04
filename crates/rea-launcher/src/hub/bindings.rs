@@ -13,7 +13,8 @@ use std::io;
 use std::path::Path;
 
 use crate::fsx;
-use crate::wheel::{Action, Control, PadInput, PadMap};
+use crate::wheel::wizard::{self, Step, Wizard};
+use crate::wheel::{Action, Control, DeviceId, DeviceState, PadInput, PadMap, WheelProfile};
 
 /// The steering row's words: what steers is fixed.
 pub const STEER: (&str, &str) = ("Steer", "Left stick");
@@ -105,6 +106,34 @@ impl<B: Control> Bindings<B> {
         (1..=self.actions.len()).collect()
     }
 
+    /// The action of layout row `row` (`None` for row 0, steering, or an
+    /// out-of-range row).
+    pub fn action(&self, row: usize) -> Option<Action<B>> {
+        self.actions.get(row.checked_sub(1)?).copied()
+    }
+
+    /// The Controls page's rows for a connected `profile`, `(what, inputs)`:
+    /// steering (`"AXIS 1"`), then [`Self::actions`] (`"AXIS 2"`,
+    /// `"BUTTON 14"`, `"AUX BUTTON 5"`, `"-"`).
+    pub fn wheel_layout(&self, profile: &WheelProfile<B>) -> Vec<(String, String)> {
+        std::iter::once((
+            STEER.0.to_string(),
+            format!("AXIS {}", profile.steer_axis + 1),
+        ))
+        .chain(
+            self.actions
+                .iter()
+                .map(|&a| (label(a).to_string(), profile.describe(a))),
+        )
+        .collect()
+    }
+
+    /// The rows of [`Self::wheel_layout`] the player can remap on a wheel:
+    /// steering (row 0) and every action row (`0..=actions.len()`).
+    pub fn wheel_rebindable(&self) -> Vec<usize> {
+        (0..=self.actions.len()).collect()
+    }
+
     /// Binds layout row `row` to `input` alone (the input leaves any other
     /// row); what the page says. `None` for a row that can't change.
     pub fn rebind(&mut self, row: usize, input: PadInput) -> Option<String> {
@@ -168,6 +197,220 @@ impl<B: Control> Bindings<B> {
     /// Whether the layout differs from the launcher's.
     pub fn changed(&self) -> bool {
         self.map != self.defaults
+    }
+}
+
+/// What one frame of [`WheelRebind::tick`] reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WheelRebindStep {
+    /// Waiting for an axis sweep or button press (`prompt` is the full line
+    /// shown under the layout).
+    Waiting(String),
+    /// Captured and written to `wheel.ini` (`Ok(msg)`), or applied in memory
+    /// when `wheel.ini` could not be written (`Err(msg)`).
+    Saved(Result<String, String>),
+    /// Timed out without input.
+    TimedOut,
+    /// The wheel disconnected while waiting.
+    Disconnected,
+}
+
+/// One in-progress single-row wheel remap on a hub's Controls page.
+///
+/// Device order is pinned when [`Self::start`] runs (`devices[0]` is the
+/// wheel, `devices[1..]` up to three auxiliary pedal/shifter/button-box
+/// devices), so hot-plugging mid-capture never shifts indices.
+#[derive(Debug, Clone)]
+pub struct WheelRebind<B: Control> {
+    wizard: Wizard<B>,
+    devices: Vec<DeviceId>,
+    row: usize,
+    what: String,
+}
+
+const WHEEL_HEADER: &str = "wheel.ini - written by the launcher";
+
+impl<B: Control> WheelRebind<B> {
+    /// Starts remapping layout row `row` (`0` = steering, `1..` =
+    /// [`Bindings::action`]) against `profile` and `live_devices`
+    /// (`live_devices[0]` must be the connected wheel).
+    pub fn start(
+        bindings: &Bindings<B>,
+        row: usize,
+        profile: &WheelProfile<B>,
+        live_devices: &[(DeviceId, DeviceState)],
+    ) -> Option<(Self, String)> {
+        let (wheel_id, _) = live_devices.first()?;
+        if (wheel_id.vid, wheel_id.pid) != (profile.wheel.vid, profile.wheel.pid) {
+            return None;
+        }
+        let (step, what) = if row == 0 {
+            (Step::Steering, STEER.0.to_string())
+        } else {
+            let action = bindings.action(row)?;
+            let step = match action {
+                Action::Accelerate => Step::Accelerator,
+                Action::Brake => Step::Brake,
+                Action::Press(b) => Step::Button(b),
+            };
+            (step, label(action).to_string())
+        };
+        let devices: Vec<DeviceId> = live_devices
+            .iter()
+            .take(4)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let prompt = waiting_prompt(step, &what, step_timeout_secs(step));
+        Some((
+            Self {
+                wizard: Wizard::single(step, profile.steer_axis),
+                devices,
+                row,
+                what,
+            },
+            prompt,
+        ))
+    }
+
+    /// Advances the remap at `now_ms`. On capture, updates `profile` in place
+    /// and writes `wheel_file` atomically (preserving comments and unrelated
+    /// keys).
+    pub fn tick(
+        &mut self,
+        now_ms: u64,
+        bindings: &Bindings<B>,
+        profile: &mut WheelProfile<B>,
+        live_devices: &[(DeviceId, DeviceState)],
+        wheel_file: &Path,
+    ) -> WheelRebindStep {
+        let Some((wheel_id, wheel_state)) = live_devices.first() else {
+            return WheelRebindStep::Disconnected;
+        };
+        if (wheel_id.vid, wheel_id.pid) != (self.devices[0].vid, self.devices[0].pid) {
+            return WheelRebindStep::Disconnected;
+        }
+        let mut states = Vec::with_capacity(self.devices.len());
+        states.push(wheel_state.clone());
+        for wanted in &self.devices[1..] {
+            let found = live_devices[1..]
+                .iter()
+                .find(|(id, _)| {
+                    (id.vid, id.pid) == (wanted.vid, wanted.pid)
+                        && id.guid.eq_ignore_ascii_case(&wanted.guid)
+                })
+                .or_else(|| {
+                    live_devices[1..]
+                        .iter()
+                        .find(|(id, _)| (id.vid, id.pid) == (wanted.vid, wanted.pid))
+                })
+                .map(|(_, st)| st.clone())
+                .unwrap_or_default();
+            states.push(found);
+        }
+        match self.wizard.tick(now_ms, &states) {
+            wizard::Status::WarmingUp => {
+                let step = self.wizard.current().unwrap_or(Step::Steering);
+                WheelRebindStep::Waiting(waiting_prompt(step, &self.what, step_timeout_secs(step)))
+            }
+            wizard::Status::Waiting {
+                step, remaining_ms, ..
+            } => WheelRebindStep::Waiting(waiting_prompt(
+                step,
+                &self.what,
+                remaining_ms.div_ceil(1000),
+            )),
+            wizard::Status::Pressing { step, travel, .. } => {
+                let pct = (travel * 100.0).round() as u32;
+                let prompt = match step {
+                    Step::Steering => {
+                        format!("Return the wheel to centre ({pct}%). Esc: keep it as it is.")
+                    }
+                    _ => format!(
+                        "Let go of {} ({pct}%). Esc: keep it as it is.",
+                        self.what.to_ascii_lowercase()
+                    ),
+                };
+                WheelRebindStep::Waiting(prompt)
+            }
+            wizard::Status::Done(captures) => {
+                if !captures.skipped.is_empty() {
+                    return WheelRebindStep::TimedOut;
+                }
+                let before = bindings.wheel_layout(profile);
+                profile.apply(&captures, &self.devices);
+                let after = bindings.wheel_layout(profile);
+                let assigned = after.get(self.row).map_or("-", |(_, v)| v.as_str());
+                let mut said = format!("{}: {assigned}", self.what);
+                for (i, ((name, old), (_, new))) in before.iter().zip(&after).enumerate() {
+                    if i != self.row && old != "-" && new == "-" {
+                        said.push_str(&format!(" ({name} has none now)"));
+                    }
+                }
+                WheelRebindStep::Saved(save_wheel_profile(profile, said, wheel_file))
+            }
+        }
+    }
+}
+
+/// Removes the per-launcher `wheel.ini` at `wheel_file` so the wheel returns
+/// to its default layout.
+pub fn reset_wheel_file(wheel_file: &Path) -> Result<String, String> {
+    match fs::remove_file(wheel_file) {
+        Ok(()) => Ok("Back to the default wheel layout. Saved.".into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            Ok("Back to the default wheel layout. Saved.".into())
+        }
+        Err(e) => Err(format!(
+            "Back to the default wheel layout, until the launcher closes: {} can't be removed ({e})",
+            wheel_file.display()
+        )),
+    }
+}
+
+fn step_timeout_secs<B>(step: Step<B>) -> u64 {
+    match step {
+        Step::Steering | Step::Accelerator | Step::Brake => wizard::AXIS_TIMEOUT_MS / 1000,
+        Step::Button(_) => wizard::BUTTON_TIMEOUT_MS / 1000,
+    }
+}
+
+fn waiting_prompt<B>(step: Step<B>, what: &str, secs: u64) -> String {
+    match step {
+        Step::Steering => format!(
+            "Turn the wheel left or right, then return to centre ({secs} s). Esc: keep it as it is."
+        ),
+        Step::Accelerator | Step::Brake => format!(
+            "Press {} all the way down, then let go ({secs} s). Esc: keep it as it is.",
+            what.to_ascii_lowercase()
+        ),
+        Step::Button(_) => {
+            format!("Press the wheel button for {what} ({secs} s). Esc: keep it as it is.")
+        }
+    }
+}
+
+fn save_wheel_profile<B: Control>(
+    profile: &WheelProfile<B>,
+    said: String,
+    file: &Path,
+) -> Result<String, String> {
+    let write = (|| -> io::Result<()> {
+        let existing = match fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e),
+        };
+        if let Some(dir) = file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fsx::write_atomic(file, profile.to_cfg(&existing, WHEEL_HEADER))
+    })();
+    match write {
+        Ok(()) => Ok(format!("{said}. Saved.")),
+        Err(e) => Err(format!(
+            "{said}, until the launcher closes: {} can't be written ({e})",
+            file.display()
+        )),
     }
 }
 
@@ -278,6 +521,155 @@ mod tests {
             back.rebind_saved(0, PadInput::Y, &file),
             Err("That row can't be changed.".into())
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn wheel_layout_lists_steering_axis_pedals_and_high_wheel_buttons() {
+        use crate::wheel::{Binding, DeviceId, PedalAxis, Source};
+        let b = Bindings::new(defaults());
+        let mut p = WheelProfile {
+            wheel: DeviceId {
+                name: "MOZA R3".into(),
+                vid: 0x346e,
+                pid: 0x0005,
+                guid: "guid".into(),
+            },
+            aux: None,
+            steer_axis: 2,
+            rotation: 900,
+            gas: Some((
+                Source::Aux,
+                PedalAxis {
+                    axis: 0,
+                    rest: 32_767,
+                    peak: -32_768,
+                },
+            )),
+            brake: None,
+            buttons: Vec::new(),
+        };
+        p.assign(
+            Button::ALL[0],
+            Binding {
+                source: Source::Wheel,
+                button: 126,
+            },
+        );
+        let rows = b.wheel_layout(&p);
+        assert_eq!(rows[0], ("Steer".into(), "AXIS 3".into()));
+        assert_eq!(rows[1], ("Gas".into(), "AUX AXIS 1".into()));
+        assert_eq!(rows[2], ("Brake".into(), "-".into()));
+        assert_eq!(
+            rows[3],
+            (Button::ALL[0].label().into(), "BUTTON 127".into())
+        );
+        assert_eq!(b.wheel_rebindable(), [0, 1, 2, 3]);
+        assert_eq!(b.action(0), None);
+        assert_eq!(b.action(1), Some(Action::Accelerate));
+        assert_eq!(b.action(3), Some(Action::Press(Button::ALL[0])));
+    }
+
+    #[test]
+    fn wheel_rebind_saves_steering_aux_pedals_and_high_buttons_to_wheel_ini() {
+        let dir = std::env::temp_dir().join(format!("rea-wheel-rebind-{}", std::process::id()));
+        let file = dir.join("wheel.ini");
+        let _ = fs::remove_dir_all(&dir);
+        let b = Bindings::new(defaults());
+        let moza_id = DeviceId {
+            name: "MOZA R3".into(),
+            vid: 0x346e,
+            pid: 0x0005,
+            guid: "moza-guid".into(),
+        };
+        let pedals_id = DeviceId {
+            name: "MOZA SR-P Pedals".into(),
+            vid: 0x346e,
+            pid: 0x0020,
+            guid: "pedals-guid".into(),
+        };
+        let mut live = vec![
+            (
+                moza_id.clone(),
+                DeviceState {
+                    axes: vec![0, 0, 0],
+                    buttons: vec![false; 127],
+                },
+            ),
+            (
+                pedals_id.clone(),
+                DeviceState {
+                    axes: vec![32_767, 32_767],
+                    buttons: vec![],
+                },
+            ),
+        ];
+        let mut profile = WheelProfile::guess(moza_id, &live[0].1, None);
+
+        // 1. Remap Steer (row 0) to axis 2 (displayed as AXIS 3).
+        let (mut reb, prompt) = WheelRebind::start(&b, 0, &profile, &live).unwrap();
+        assert!(prompt.contains("Turn the wheel"), "{prompt}");
+        let mut now = 0;
+        for _ in 0..wizard::WARM_UP_TICKS {
+            now += 4;
+            assert!(matches!(
+                reb.tick(now, &b, &mut profile, &live, &file),
+                WheelRebindStep::Waiting(_)
+            ));
+        }
+        live[0].1.axes[2] = 28_000;
+        now += 4;
+        assert!(matches!(
+            reb.tick(now, &b, &mut profile, &live, &file),
+            WheelRebindStep::Waiting(_)
+        ));
+        live[0].1.axes[2] = 0;
+        now += 4;
+        assert_eq!(
+            reb.tick(now, &b, &mut profile, &live, &file),
+            WheelRebindStep::Saved(Ok("Steer: AXIS 3. Saved.".into()))
+        );
+        assert_eq!(profile.steer_axis, 2);
+
+        // 2. Remap Gas (row 1) to separate USB pedals axis 0 (AUX AXIS 1).
+        let (mut reb, _) = WheelRebind::start(&b, 1, &profile, &live).unwrap();
+        for _ in 0..wizard::WARM_UP_TICKS {
+            now += 4;
+            reb.tick(now, &b, &mut profile, &live, &file);
+        }
+        live[1].1.axes[0] = -32_768;
+        now += 4;
+        reb.tick(now, &b, &mut profile, &live, &file);
+        live[1].1.axes[0] = 32_767;
+        now += 4;
+        assert_eq!(
+            reb.tick(now, &b, &mut profile, &live, &file),
+            WheelRebindStep::Saved(Ok("Gas: AUX AXIS 1. Saved.".into()))
+        );
+
+        // 3. Remap button row 3 to wheel button index 105 (BUTTON 106).
+        let (mut reb, _) = WheelRebind::start(&b, 3, &profile, &live).unwrap();
+        for _ in 0..wizard::WARM_UP_TICKS {
+            now += 4;
+            reb.tick(now, &b, &mut profile, &live, &file);
+        }
+        live[0].1.buttons[105] = true;
+        now += 4;
+        let expected = format!("{}: BUTTON 106. Saved.", Button::ALL[0].label());
+        assert_eq!(
+            reb.tick(now, &b, &mut profile, &live, &file),
+            WheelRebindStep::Saved(Ok(expected))
+        );
+
+        // Verify round-trip from saved wheel.ini.
+        let saved_text = fs::read_to_string(&file).unwrap();
+        let reloaded = WheelProfile::<Button>::from_cfg(&saved_text).unwrap();
+        assert_eq!(reloaded, profile);
+        assert_eq!(
+            reset_wheel_file(&file),
+            Ok("Back to the default wheel layout. Saved.".into())
+        );
+        assert!(!file.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

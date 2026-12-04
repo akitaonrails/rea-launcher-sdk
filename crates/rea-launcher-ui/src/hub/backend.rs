@@ -166,6 +166,20 @@ pub struct ControlsView {
     pub lines: Vec<(String, String)>,
 }
 
+/// What one frame of [`HubBackend::tick_wheel_rebind`] reports while the
+/// Controls page waits for a wheel axis or button.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WheelCapture {
+    /// Still waiting (`prompt` is shown below the layout).
+    Waiting(String),
+    /// Captured (`note` says what changed and whether saving succeeded).
+    Done(Note),
+    /// Timed out without input.
+    TimedOut,
+    /// Cancelled or wheel disconnected.
+    Cancelled,
+}
+
 /// How a checklist line on the extra page reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
@@ -320,6 +334,27 @@ pub trait HubBackend: 'static {
     fn reset_bindings(&mut self) -> Note {
         Note::error("This launcher's buttons can't be changed.")
     }
+
+    /// Whether the Controls page is currently showing and rebinding a wheel
+    /// layout (`"Wheel layout"`, rows 0… rebindable via
+    /// [`Self::start_wheel_rebind`]) instead of the pad layout.
+    fn wheel_rebind_active(&self) -> bool {
+        false
+    }
+
+    /// Starts rebinding layout row `row` on the connected wheel (and up to
+    /// three auxiliary devices), returning the initial prompt when started.
+    fn start_wheel_rebind(&mut self, _row: usize) -> Option<String> {
+        None
+    }
+
+    /// Advances an active wheel rebind at `now_ms`.
+    fn tick_wheel_rebind(&mut self, _now_ms: u64) -> WheelCapture {
+        WheelCapture::Cancelled
+    }
+
+    /// Cancels an active wheel rebind (`Esc` or leaving the Controls page).
+    fn cancel_wheel_rebind(&mut self) {}
 
     /// The extra page for a game that [`HubBackend::need`]s something.
     fn extra(&self, _game: usize) -> Option<ExtraPage> {

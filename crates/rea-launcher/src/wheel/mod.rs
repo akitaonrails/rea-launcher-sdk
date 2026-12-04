@@ -644,6 +644,14 @@ impl<B: Control> WheelProfile<B> {
     /// first other device used becomes the aux device; whatever was bound
     /// to a different aux device before is dropped.
     pub fn apply(&mut self, captures: &wizard::Captures<B>, devices: &[DeviceId]) {
+        if let Some(axis) = captures.steer_axis {
+            self.steer_axis = axis;
+            for pedal in [&mut self.gas, &mut self.brake] {
+                if pedal.is_some_and(|(src, p)| src == Source::Wheel && p.axis == axis) {
+                    *pedal = None;
+                }
+            }
+        }
         let other = captures
             .gas
             .map(|(d, _)| d)

@@ -9,6 +9,34 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.12.10] - 2026-12-04
+
+### Added
+
+- `rea_launcher::wheel::wizard`: `Step::Steering` and `Captures::steer_axis`, so
+  single-row or full wheel setup can remap the steering axis as well as pedals
+  and buttons (including wheels reporting up to 128 buttons via `DIJOYSTATE2`,
+  such as Moza R3; rea-teknoparrot-initial-d-series#31).
+- `rea_launcher::hub::bindings`: `Bindings::{action, wheel_layout,
+  wheel_rebindable}`, `WheelRebind`, `WheelRebindStep`, and `reset_wheel_file`
+  for interactive wheel and auxiliary pedal/button-box remapping into
+  `wheel.ini`.
+- `rea_launcher_native::feeder::InputService`: `wheel_state`,
+  `set_wheel_profile`, and `reset_wheel_profile` for live wheel profile
+  inspection and hot-reloading from the Controls page.
+- `rea_launcher_ui::hub`: opt-in `WheelCapture` and `HubBackend::{wheel_rebind_active,
+  start_wheel_rebind, tick_wheel_rebind, cancel_wheel_rebind}` hooks showing
+  `"Wheel layout"` and interactive axis/button capture on the Controls page when
+  a wheel is driving.
+
+### Fixed
+
+- `rea_launcher_native::feeder`: pass the connected auxiliary USB device
+  (`find_aux`) into `WheelProfile::read` instead of `None`, so separate USB
+  pedals, shifters, and button boxes (`Source::Aux` in `wheel.ini`) report live
+  input during gameplay and on the Controls page
+  (rea-teknoparrot-initial-d-series#31).
+
 ## [0.12.9] - 2026-12-02
 
 ### Fixed

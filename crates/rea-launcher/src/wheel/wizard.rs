@@ -24,6 +24,7 @@ pub const WARM_UP_TICKS: u32 = 10;
 /// One thing the wizard asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step<B> {
+    Steering,
     Accelerator,
     Brake,
     Button(B),
@@ -32,7 +33,7 @@ pub enum Step<B> {
 impl<B> Step<B> {
     fn timeout_ms(&self) -> u64 {
         match self {
-            Step::Accelerator | Step::Brake => AXIS_TIMEOUT_MS,
+            Step::Steering | Step::Accelerator | Step::Brake => AXIS_TIMEOUT_MS,
             Step::Button(_) => BUTTON_TIMEOUT_MS,
         }
     }
@@ -41,6 +42,7 @@ impl<B> Step<B> {
 /// What the wizard learned. Device indices refer to the snapshot order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Captures<B> {
+    pub steer_axis: Option<usize>,
     pub gas: Option<(usize, PedalAxis)>,
     pub brake: Option<(usize, PedalAxis)>,
     /// (button, device, button number)
@@ -51,6 +53,7 @@ pub struct Captures<B> {
 impl<B> Default for Captures<B> {
     fn default() -> Self {
         Self {
+            steer_axis: None,
             gas: None,
             brake: None,
             buttons: Vec::new(),
@@ -149,7 +152,9 @@ impl<B: Control> Wizard<B> {
         let started = self.step_started_ms.unwrap_or(now_ms);
 
         let captured = match step {
-            Step::Accelerator | Step::Brake => self.track_axis(step, now_ms, devices),
+            Step::Steering | Step::Accelerator | Step::Brake => {
+                self.track_axis(step, now_ms, devices)
+            }
             Step::Button(b) => self.find_button(devices).map(|(dev, btn)| {
                 self.result.buttons.push((b, dev, btn));
             }),
@@ -207,6 +212,11 @@ impl<B: Control> Wizard<B> {
             }
             self.armed = Some(a);
             if (i32::from(cur) - i32::from(a.rest)).abs() < RELEASE_DELTA {
+                if step == Step::Steering {
+                    self.result.steer_axis = Some(a.axis);
+                    self.steer_axis = a.axis;
+                    return Some(());
+                }
                 let pedal = (
                     a.device,
                     PedalAxis {
@@ -224,8 +234,11 @@ impl<B: Control> Wizard<B> {
             return None;
         }
         for (d, dev) in devices.iter().enumerate() {
+            if step == Step::Steering && d != 0 {
+                continue;
+            }
             for (axis, &cur) in dev.axes.iter().enumerate() {
-                if d == 0 && axis == self.steer_axis {
+                if step != Step::Steering && d == 0 && axis == self.steer_axis {
                     continue;
                 }
                 let Some(rest) = self.base_axis(d, axis) else {
@@ -561,5 +574,50 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn steering_step_and_high_button_numbers_on_127_button_wheel_work() {
+        let mut moza = DeviceState {
+            axes: vec![0, 0, 32_767, 0],
+            buttons: vec![false; 127],
+        };
+        // A rotary switch held down at baseline must never self-capture.
+        moza.buttons[42] = true;
+        let mut wiz = Wizard::new(
+            vec![
+                Step::Steering,
+                Step::Accelerator,
+                Step::Button(Button::Start),
+            ],
+            0,
+        );
+        let mut now = 0u64;
+        let mut devs = vec![moza];
+        for _ in 0..WARM_UP_TICKS {
+            now += 4;
+            wiz.tick(now, &devs);
+        }
+        // Turn steering on axis 3 and return to centre.
+        for v in [20_000, 30_000, 0] {
+            devs[0].axes[3] = v;
+            now += 4;
+            wiz.tick(now, &devs);
+        }
+        // Press gas on axis 2 (resting at 32767 -> -32768 -> 32767); axis 3 is now skipped as steer.
+        for v in [-32_768, 32_767] {
+            devs[0].axes[2] = v;
+            now += 4;
+            wiz.tick(now, &devs);
+        }
+        // Press button 126 (button #127, well above DirectInput's legacy 32-button struct).
+        devs[0].buttons[126] = true;
+        now += 4;
+        let Status::Done(got) = wiz.tick(now, &devs) else {
+            panic!("expected Done after high button press");
+        };
+        assert_eq!(got.steer_axis, Some(3));
+        assert_eq!(got.gas.map(|(d, p)| (d, p.axis)), Some((0, 2)));
+        assert_eq!(got.buttons, vec![(Button::Start, 0, 126)]);
     }
 }

@@ -27,7 +27,7 @@ use rea_launcher::wal::{Ffb, Out};
 use rea_launcher::wheel::{
     Action, Binding, Control, Controls, DeviceId, DeviceState, Kind, PadInput, PadMap, PadSettings,
     PedalAxis, Script, Source, SteeringLock, WheelButtons, WheelCandidate, WheelProfile,
-    WheelSettings, dinput::NoButtons, guess_pedals, pick_wheel, read_pad,
+    WheelSettings, dinput::NoButtons, find_aux, guess_pedals, pick_wheel, read_pad,
 };
 
 use crate::policy::HapticPolicy;
@@ -131,6 +131,12 @@ pub enum Command {
     /// started with ([`InputService::set_pad_map`]); another type is
     /// ignored.
     PadMap(Box<dyn std::any::Any + Send>),
+    /// A remapped wheel profile: the `WheelProfile<B>` of the buttons the
+    /// thread was started with ([`InputService::set_wheel_profile`]).
+    WheelProfile(Box<dyn std::any::Any + Send>),
+    /// Reloads the wheel profile from disk / defaults
+    /// ([`InputService::reset_wheel_profile`]).
+    ResetWheelProfile,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -194,10 +200,21 @@ pub struct Snapshot {
     pub held: Option<PadInput>,
 }
 
+/// Raw `(id, state)` pairs of the active wheel (index 0) and up to three
+/// candidate auxiliary devices.
+pub type WheelLiveDevices = Vec<(DeviceId, DeviceState)>;
+
+#[derive(Default)]
+struct LiveWheel {
+    profile: Option<Box<dyn std::any::Any + Send>>,
+    devices: WheelLiveDevices,
+}
+
 /// The input thread.
 pub struct InputService {
     tx: Sender<Command>,
     snapshot: Arc<Mutex<Snapshot>>,
+    wheel_live: Arc<Mutex<LiveWheel>>,
     /// Set on drop: the thread ends even while senders live.
     quit: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -221,15 +238,28 @@ impl InputService {
         let (tx, rx) = mpsc::channel();
         let snapshot = Arc::new(Mutex::new(Snapshot::default()));
         let shared = Arc::clone(&snapshot);
+        let wheel_live = Arc::new(Mutex::new(LiveWheel::default()));
+        let shared_wheel = Arc::clone(&wheel_live);
         let quit = Arc::new(AtomicBool::new(false));
         let quitting = Arc::clone(&quit);
         let thread = std::thread::Builder::new()
             .name("input".into())
-            .spawn(move || run(rx, shared, &quitting, pad_map, paddles, wheel_file))
+            .spawn(move || {
+                run(
+                    rx,
+                    shared,
+                    shared_wheel,
+                    &quitting,
+                    pad_map,
+                    paddles,
+                    wheel_file,
+                )
+            })
             .expect("spawn input thread");
         InputService {
             tx,
             snapshot,
+            wheel_live,
             quit,
             thread: Some(thread),
         }
@@ -243,6 +273,35 @@ impl InputService {
     /// `B` must be the buttons the thread was started with.
     pub fn set_pad_map<B: Control + Send>(&self, map: PadMap<B>) {
         let _ = self.tx.send(Command::PadMap(Box::new(map)));
+    }
+
+    /// Reads the connected wheel with `profile` from now on (the player
+    /// remapped a wheel axis or button); `B` must be the buttons the thread
+    /// was started with.
+    pub fn set_wheel_profile<B: Control + Send>(&self, profile: WheelProfile<B>) {
+        let _ = self.tx.send(Command::WheelProfile(Box::new(profile)));
+    }
+
+    /// Reloads the wheel profile from disk or defaults (after the player
+    /// reset their wheel layout).
+    pub fn reset_wheel_profile(&self) {
+        let _ = self.tx.send(Command::ResetWheelProfile);
+    }
+
+    /// The connected wheel's active profile and the raw readings of the
+    /// wheel plus up to three candidate auxiliary devices, for remapping on
+    /// the Controls page (`rea_launcher::hub::bindings::WheelRebind`).
+    pub fn wheel_state<B: Control>(&self) -> Option<(WheelProfile<B>, WheelLiveDevices)> {
+        let guard = self.wheel_live.lock().ok()?;
+        let profile = guard
+            .profile
+            .as_ref()?
+            .downcast_ref::<WheelProfile<B>>()?
+            .clone();
+        if guard.devices.is_empty() {
+            return None;
+        }
+        Some((profile, guard.devices.clone()))
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -299,9 +358,10 @@ impl Fed {
     }
 }
 
-fn run<B: Control>(
+fn run<B: Control + Send>(
     rx: Receiver<Command>,
     shared: Arc<Mutex<Snapshot>>,
+    shared_wheel: Arc<Mutex<LiveWheel>>,
     quit: &AtomicBool,
     pad_map: PadMap<B>,
     paddles: Option<(B, B)>,
@@ -318,9 +378,8 @@ fn run<B: Control>(
             return;
         }
     };
-    let saved_cfgs: Vec<(WheelProfile<B>, String)> =
+    let mut saved_cfgs: Vec<(WheelProfile<B>, String)> =
         load_saved_profiles(wheel_file.as_deref(), Some(&HubPaths::shared_wheel_file()));
-    let saved_id = saved_cfgs.first().map(|(p, _)| &p.wheel);
     let mut devices = Devices::new(&sdl, HapticPolicy::default());
     let mut pads = PadSettings::new(pad_map);
     let mut wheels = WheelSettings::default();
@@ -350,21 +409,45 @@ fn run<B: Control>(
                         pads.map = *map;
                     }
                 }
+                Ok(Command::WheelProfile(next)) => {
+                    if let Ok(next) = next.downcast::<WheelProfile<B>>() {
+                        let text = next.to_cfg("", "");
+                        wheel_buttons =
+                            WheelButtons::from_cfg(next.wheel.vid, next.wheel.pid, &text);
+                        saved_cfgs.retain(|(p, _)| {
+                            (p.wheel.vid, p.wheel.pid) != (next.wheel.vid, next.wheel.pid)
+                        });
+                        saved_cfgs.insert(0, ((*next).clone(), text));
+                        profile = Some(*next);
+                    }
+                }
+                Ok(Command::ResetWheelProfile) => {
+                    saved_cfgs = load_saved_profiles(
+                        wheel_file.as_deref(),
+                        Some(&HubPaths::shared_wheel_file()),
+                    );
+                    profile = None;
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return,
             }
         }
         devices.pump();
         let list = devices.list();
+        let saved_id = saved_cfgs.first().map(|(p, _)| &p.wheel);
         let wheel = pick_wheel_index(list, saved_id);
         let mut controls = Controls::default();
-        if let Some(d) = wheel.map(|w| &list[w]) {
+        if let Some((w, d)) = wheel.map(|w| (w, &list[w])) {
             let fresh = profile
                 .as_ref()
                 .is_none_or(|p| p.wheel.vid != d.id.vid || p.wheel.pid != d.id.pid);
-            let missing_pedals = profile
-                .as_ref()
-                .is_some_and(|p| p.gas.is_none() && p.brake.is_none())
+            let has_saved = saved_cfgs
+                .iter()
+                .any(|(p, _)| (p.wheel.vid, p.wheel.pid) == (d.id.vid, d.id.pid));
+            let missing_pedals = !has_saved
+                && profile
+                    .as_ref()
+                    .is_some_and(|p| p.gas.is_none() && p.brake.is_none())
                 && d.state
                     .axes
                     .iter()
@@ -378,7 +461,27 @@ fn run<B: Control>(
                 profile = Some(resolved);
             }
             if let Some(p) = &profile {
-                controls = p.read(&wheels, &d.state, None);
+                let aux_state = p.aux.as_ref().and_then(|aux_id| {
+                    let ids: Vec<DeviceId> = list.iter().map(|dev| dev.id.clone()).collect();
+                    find_aux(&ids, aux_id, w).map(|idx| &list[idx].state)
+                });
+                controls = p.read(&wheels, &d.state, aux_state);
+            }
+        }
+        if let Ok(mut wl) = shared_wheel.lock() {
+            if let (Some(w), Some(p)) = (wheel, &profile) {
+                let mut devs = Vec::with_capacity(4);
+                devs.push((list[w].id.clone(), list[w].state.clone()));
+                for (i, d) in list.iter().enumerate() {
+                    if i != w && d.kind != Kind::Pad && devs.len() < 4 {
+                        devs.push((d.id.clone(), d.state.clone()));
+                    }
+                }
+                wl.profile = Some(Box::new(p.clone()));
+                wl.devices = devs;
+            } else {
+                wl.profile = None;
+                wl.devices.clear();
             }
         }
         let mut pad_driver = None;
@@ -488,7 +591,13 @@ fn idle_without_sdl(rx: Receiver<Command>, shared: &Mutex<Snapshot>, quit: &Atom
         match rx.recv_timeout(REFRESH) {
             Ok(Command::Attach { sink, wire, .. }) => fed = Some(Fed::new(sink, wire, 0.0)),
             Ok(Command::Detach) => fed = None,
-            Ok(Command::Output(_) | Command::PadMap(_)) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(
+                Command::Output(_)
+                | Command::PadMap(_)
+                | Command::WheelProfile(_)
+                | Command::ResetWheelProfile,
+            )
+            | Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
         let neutral = Frame {
