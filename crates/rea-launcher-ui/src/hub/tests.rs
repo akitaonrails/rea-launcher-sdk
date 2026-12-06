@@ -1666,3 +1666,44 @@ fn the_screen_is_measured_in_pixels_whatever_the_zoom() {
         assert_eq!(h.state().screen, Some(screen), "{size:?}");
     }
 }
+
+/// While a game runs the hub only waits for its session (nothing on it
+/// moves or takes input), so it draws a frame every 100 ms, not 60 a second
+/// behind the game: on a laptop the full-screen hub shared the CPU's power
+/// and the integrated GPU with the game for the whole session.
+#[test]
+fn a_running_game_leaves_the_hub_drawing_ten_frames_a_second() {
+    let repaint = |h: &H| {
+        h.output()
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|v| v.repaint_delay)
+            .unwrap()
+    };
+    let (_t, mut h) = hub_with("idle-while-running", &[1]);
+    select(&mut h, 1);
+    h.run_steps(1);
+    assert!(
+        repaint(&h) <= std::time::Duration::from_millis(16),
+        "the menu keeps its pace"
+    );
+    let (tx, _stopped) = scripted(&mut h);
+    click_button(&mut h, "Play");
+    tx.send(Step::Playing).unwrap();
+    wait_says(&mut h, "Arcade Racer 2 is running");
+    for _ in 0..3 {
+        h.run_steps(1);
+        assert!(
+            repaint(&h) >= std::time::Duration::from_millis(100),
+            "{:?}",
+            repaint(&h)
+        );
+    }
+    tx.send(Step::End(Ok(()))).unwrap();
+    testing::wait(&mut h, "the end", |a| !a.is_running());
+    h.run_steps(1);
+    assert!(
+        repaint(&h) <= std::time::Duration::from_millis(16),
+        "back to the menu's pace"
+    );
+}

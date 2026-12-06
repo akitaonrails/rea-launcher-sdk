@@ -413,6 +413,10 @@ Behaviour not listed is the same.
   included), not the native scale alone: the looks a hub picks for a new
   game now match the screen (before: 1280×720 for every 16:9 screen on
   Wayland). No code change in a launcher.
+- **A running game, a quiet hub.** While a game runs the hub draws a frame
+  every 100 ms (it waited 16 ms before), so `HubBackend::pad` is called 10
+  times a second then: return the pad's state, as the hubs do, not events
+  that must not pile up.
 
 ### v0.4.0
 
