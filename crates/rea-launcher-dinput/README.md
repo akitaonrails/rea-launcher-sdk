@@ -265,9 +265,13 @@ as the virtual wheel (`mode`, `device`, `pedals`, `invert_*`, the
 acquires them **shared, in the background** (no window, no force
 feedback, so the game keeps its own access to the wheel). Each call
 writes throttle to `out[0]` and brake to `out[1]`, 0 released ..= 65535
-pressed, and returns 1. It returns 0 and writes nothing when the layer is
-off (`mode = off`, no settings file, `REA_WHEEL_MODE=off`) or (`auto`) no
-wheel was attached at the first call; the caller keeps its other input.
+pressed, and returns 1. With `mode = on` and no wheel attached yet it
+returns 1 with both released, and a wheel plugged in later drives (the
+same rescan as the virtual wheel). It returns 0 and writes nothing when
+the layer is off (`mode = off`, no settings file, `REA_WHEEL_MODE=off`) or
+(`auto`, decided at the first call like the virtual wheel) no wheel was
+attached then; either way the caller keeps its other input. Pedal
+guessing and calibration are the rig's, so fixes there apply here too.
 A game that doesn't import `dinput8` is not changed by the DLL's
 `DllMain`. Tested under Wine with the fake wheel
 (`tests/game.rs`, `pedals-only` runs of the stand-in game).

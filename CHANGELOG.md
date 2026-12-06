@@ -144,7 +144,10 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   calibration and `rea_wheel.ini` settings as the virtual wheel, held
   shared in the background. First user: Colin McRae Rally (1998), which
   steers through WinMM and had XInput-only pedals
-  (rea-colin-mcrae#11). Opt-in: nothing calls it unless a launcher does.
+  (rea-colin-mcrae#11). It returns 1 while the layer runs (with
+  `mode = on` and no wheel yet: both released, and a wheel plugged in
+  later drives) and 0 when the layer is off or `auto` found no wheel at
+  the first call. Opt-in: nothing calls it unless a launcher does.
 
 ### Changed
 

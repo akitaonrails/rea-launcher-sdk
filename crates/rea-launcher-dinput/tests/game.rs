@@ -348,6 +348,48 @@ fn the_pedal_export_answers_nothing_when_the_layer_is_off() {
 }
 
 #[test]
+fn the_pedal_export_without_a_wheel_answers_by_mode() {
+    // Auto, no wheel at the first call: nothing, decided once.
+    let r = run(
+        "pedals-auto-none",
+        Some("mode = auto\nfake = wheel unplugged\n"),
+        false,
+        &[],
+        &["pedals-only", "pedals", "plug:0", "wait:2300", "pedals"],
+    );
+    assert_eq!(
+        r.all("pedals"),
+        ["0:57005,57005", "0:57005,57005"],
+        "{:?}",
+        r.lines
+    );
+    // On: released until the wheel is plugged in, then its pedals drive.
+    let r = run(
+        "pedals-on-late",
+        Some("mode = on\nfake = wheel unplugged\n"),
+        false,
+        &[],
+        &[
+            "pedals-only",
+            "pedals",
+            "plug:0",
+            "wait:2300",
+            "pedals",
+            "wait:1100",
+            "pedals",
+            "input:0:0,-32768,32767,0,0,0,0,0:0:-1",
+            "pedals",
+        ],
+    );
+    assert_eq!(
+        r.all("pedals"),
+        ["1:0,0", "1:0,0", "1:0,0", "1:65535,0"],
+        "{:?}",
+        r.lines
+    );
+}
+
+#[test]
 fn separate_pedals_merge_into_the_one_wheel() {
     let ini = format!(
         "mode = auto\nfake = wheel+pedals\npedals = {}\n",

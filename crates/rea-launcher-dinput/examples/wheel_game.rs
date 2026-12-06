@@ -444,6 +444,13 @@ mod game {
                         };
                     }
                 }
+                "plug" => {
+                    type Plug = unsafe extern "system" fn(u32, i32) -> i32;
+                    if let Some(plug) = export::<Plug>(&layer(), c"rea_dinput_fake_unplug") {
+                        // SAFETY: the fake device's index and a flag.
+                        unsafe { plug(number(1) as u32, 0) };
+                    }
+                }
                 "wait" => std::thread::sleep(std::time::Duration::from_millis(number(1) as u64)),
                 _ => println!("unknown step {step}"),
             }

@@ -45,8 +45,10 @@ pub const DLL: &str = "rea_dinput.dll";
 /// calls `rea_dinput_pedals(out: *mut u16) -> i32` (`extern "system"`)
 /// each frame for throttle and brake, 0 released ..= 65535 pressed, from
 /// the player's wheel and pedals after [`rea_launcher::wheel::dinput::FILE`]'s
-/// settings and calibration. It returns 0 and writes nothing when the
-/// layer is off or (`auto`) no wheel was attached at the first call.
+/// settings and calibration. With `mode = on` it returns 1 from the
+/// first call, both released until a wheel is plugged in; it returns 0
+/// and writes nothing when the layer is off or (`auto`, decided at the
+/// first call like the virtual wheel) no wheel was attached then.
 pub const PEDALS_EXPORT: &str = "rea_dinput_pedals";
 
 /// The export a game's runtime copy imports so the loader maps the DLL at
