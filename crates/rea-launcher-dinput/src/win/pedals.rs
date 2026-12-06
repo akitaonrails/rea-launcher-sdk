@@ -88,9 +88,12 @@ fn open() -> Option<Mutex<Rig>> {
 
 /// Writes throttle and brake, each 0 (released) ..= 65535 (pressed),
 /// after the calibration and the pedal settings, to `out[0]` and `out[1]`
-/// and returns 1; returns 0 and writes nothing when the layer is off,
-/// (`auto`) no wheel was attached at the first call, or `out` is null.
-/// The first call opens the devices (a few milliseconds).
+/// and returns 1. With `mode = on` and no wheel attached yet that is both
+/// released, and a wheel plugged in later drives (the rig's rescan, as
+/// for the virtual wheel). Returns 0 and writes nothing when the layer is
+/// off, (`auto`, decided once like the virtual wheel) no wheel was
+/// attached at the first call, or `out` is null. The first call opens the
+/// devices (a few milliseconds).
 ///
 /// # Safety
 /// `out` is null or points to two writable `u16`.
