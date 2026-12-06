@@ -1707,3 +1707,26 @@ fn a_running_game_leaves_the_hub_drawing_ten_frames_a_second() {
         "back to the menu's pace"
     );
 }
+
+/// The frame that starts a game from the pad schedules the next one: a pad
+/// press (read from the backend, not a window event) wakes nothing, so
+/// without it the hub slept until the next window event, its setup stages
+/// undrawn and the game's end unnoticed.
+#[test]
+fn starting_a_game_from_the_pad_schedules_the_next_frame() {
+    let (_t, mut h) = hub_with("pad-play-wakes", &[1]);
+    select(&mut h, 1);
+    let (tx, _stopped) = scripted(&mut h);
+    h.state_mut().backend_mut().pads = vec![Input::Press];
+    h.run_steps(1);
+    assert!(h.state().is_running(), "the pad started the game");
+    let delay = h
+        .output()
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .map(|v| v.repaint_delay)
+        .unwrap();
+    assert!(delay <= std::time::Duration::from_millis(100), "{delay:?}");
+    tx.send(Step::End(Ok(()))).unwrap();
+    testing::wait(&mut h, "the end", |a| !a.is_running());
+}
