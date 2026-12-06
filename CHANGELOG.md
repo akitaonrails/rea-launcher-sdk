@@ -31,51 +31,6 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   test that a player's strength reaches `Tuning::gain_for` on a CSL DD
   (`0eb7:0020`); its README tells direct-drive owners about the default.
 - **The DirectInput wheel layer (`rea-launcher-dinput`) now reads pedals
-  it used to miss** (rea-launcher-sdk#5). Who: CMR3, CMR04, CMR2005. What
-  changes for players: on a wheel whose first DirectInput reading is all
-  zeros for longer than a second (a Fanatec CSL DD standing still), the
-  pedals in its base are found once the first report arrives instead of
-  never; and when `rea_wheel.ini` has no calibration for the wheel's
-  model, the shared `wheel.ini` the hubs and rea-rad-mobile's wizard
-  write (`HubPaths::shared_wheel_file`) is used, renumbered from SDL's
-  axis numbers to the layer's, with its calibrated rest and peak (a CSL
-  DD's accelerator stopping at -21488 reads as floored there). The
-  launcher's own calibration still wins. Do: bump; nothing to change.
-  Verify: `scripts/wine-test` passes; with `log = on`, `rea_wheel.log`
-  says `calibration from the shared wheel.ini` (or `from rea_wheel.ini`,
-  or `guessed from where the pedals rest`) and lists the wheel's axes.
-- Hub launchers on Wayland: the hub now measures the monitor in pixels
-  (`monitor_size` times egui's pixels per point, the zoom included). Before,
-  every 16:9 screen measured 1280×720 and a Steam Deck 1152×720 (not a Deck),
-  so the Recommended look was drawn and shown at 1280×720 and the Steam Deck
-  look was never picked by itself. Nothing to change in a launcher; a
-  player's saved look is kept, only a first start (no settings file yet)
-  gets the right size. Verify: the hub tests pass, and on a Wayland desktop
-  a new game's settings say your screen's size.
-- Hub launchers: while a game runs the hub draws 10 frames a second instead
-  of 60 (it only waits for the session). Nothing to change; a launcher whose
-  `HubBackend::pad` returns queued events rather than a snapshot must still
-  drain them (all four hubs return a snapshot). Verify: the hub tests pass.
-- **`rea_launcher_native::feeder::WheelInfo` has a new field, `path`**
-  (the OS device path SDL reports). Who: a launcher that builds a
-  `WheelInfo` itself (a test fixture); one that only reads it changes
-  nothing. Do: add `path: String::new()` (or the device's path). Verify:
-  the launcher builds.
-- **`rea_launcher_native::feeder::Tuning` has a new field,
-  `direct_drive_gain`, and direct-drive bases get half the game's force
-  feedback by default** (rea-teknoparrot-sega-series#6). Who: every hub
-  that feeds a game (`Feeding`). What changes for players: on a
-  direct-drive base (`wheel::known::direct_drive`) the game's forces play
-  at `direct_drive_gain` (50 %) **instead of `ffb_gain`**. Do: a launcher
-  with no strength setting of its own (its `ffb_gain` is always 1.0) can
-  keep `..Tuning::default()`. A launcher whose player can set a strength
-  must set `direct_drive_gain: None` whenever the player set one, or that
-  strength is ignored on direct-drive bases (`..Tuning::default()` alone
-  silently fills in `Some(0.5)`); only an unset strength keeps
-  `Tuning::default().direct_drive_gain`. Verify: the launcher builds; a
-  test that a player's strength reaches `Tuning::gain_for` on a CSL DD
-  (`0eb7:0020`); its README tells direct-drive owners about the default.
-- **The DirectInput wheel layer (`rea-launcher-dinput`) now reads pedals
   it used to miss** (rea-launcher-sdk#5). Who: CMR3, CMR04, CMR2005,
   OutRun 2006. What changes for players:
   - When `rea_wheel.ini` has no calibration for the wheel's model, the
@@ -100,6 +55,18 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   `rea_wheel.log` says `calibration from the shared wheel.ini` (or `from
   rea_wheel.ini`, or `guessed from where the pedals rest`) and lists the
   wheel's axes.
+- Hub launchers on Wayland: the hub now measures the monitor in pixels
+  (`monitor_size` times egui's pixels per point, the zoom included). Before,
+  every 16:9 screen measured 1280×720 and a Steam Deck 1152×720 (not a Deck),
+  so the Recommended look was drawn and shown at 1280×720 and the Steam Deck
+  look was never picked by itself. Nothing to change in a launcher; a
+  player's saved look is kept, only a first start (no settings file yet)
+  gets the right size. Verify: the hub tests pass, and on a Wayland desktop
+  a new game's settings say your screen's size.
+- Hub launchers: while a game runs the hub draws 10 frames a second instead
+  of 60 (it only waits for the session). Nothing to change; a launcher whose
+  `HubBackend::pad` returns queued events rather than a snapshot must still
+  drain them (all four hubs return a snapshot). Verify: the hub tests pass.
 
 ### Added
 
@@ -132,11 +99,6 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   game's centring force (4× for a 1080° wheel at 270°;
   rea-teknoparrot-sega-series#6).
 - `rea_launcher_dinput::devices::Merge::{with_shared, calibration}`.
-- `rea-launcher-dinput` tests: `fake = wheel big`, a test-only fake wheel
-  with 8 axes and 128 buttons (a direct-drive base such as a Logitech
-  RS50), and a Wine test that the game still gets the one 4-axis,
-  32-button virtual wheel from it. The fake no longer overflows its button
-  mask past 32 buttons.
 - `rea_dinput.dll` exports `rea_dinput_pedals(out: *mut u16) -> i32`
   (`rea_dinput::PEDALS_EXPORT`) for a game that doesn't read DirectInput 8
   itself: its own hook library loads the DLL and gets throttle and brake
@@ -148,6 +110,11 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   `mode = on` and no wheel yet: both released, and a wheel plugged in
   later drives) and 0 when the layer is off or `auto` found no wheel at
   the first call. Opt-in: nothing calls it unless a launcher does.
+- `rea-launcher-dinput` tests: `fake = wheel big`, a test-only fake wheel
+  with 8 axes and 128 buttons (a direct-drive base such as a Logitech
+  RS50), and a Wine test that the game still gets the one 4-axis,
+  32-button virtual wheel from it. The fake no longer overflows its button
+  mask past 32 buttons.
 
 ### Changed
 
@@ -159,11 +126,10 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ### Fixed
 
-- `rea_launcher::wheel::rig::profile`: guesses the pedals from the latest
-  reading when the first one shows none (DirectInput's all-zero first
-  reading), in the launcher's Wheel tab as in the game.
-- `rea_launcher_dinput::devices::Merge::profile`: a guess that found no
-  pedals keeps following the readings after the one-second window.
+- `rea_launcher_dinput::devices::Merge::profile`: pedals whose first
+  DirectInput reading was all zeros are found once they report
+  (rea-launcher-sdk#5), and a pedal pressed at that report is not taken
+  as its rest.
 - `rea_launcher_ui::hub`: the monitor measured at the hub's zoom
   (`hub::tests::the_screen_is_measured_in_pixels_whatever_the_zoom`;
   rea-teknoparrot-initial-d-series#33).
@@ -174,10 +140,6 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   every frame still schedules the next, the one that starts a game from the
   pad included: `starting_a_game_from_the_pad_schedules_the_next_frame`;
   rea-teknoparrot-nintendo-series#8, rea-teknoparrot-initial-d-series#33).
-- `rea_launcher_dinput::devices::Merge::profile`: pedals whose first
-  DirectInput reading was all zeros are found once they report
-  (rea-launcher-sdk#5), and a pedal pressed at that report is not taken
-  as its rest.
 
 ## [0.12.10] - 2026-12-04
 
