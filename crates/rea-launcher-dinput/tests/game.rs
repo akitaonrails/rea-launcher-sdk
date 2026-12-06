@@ -310,9 +310,11 @@ fn a_game_without_directinput_8_reads_the_pedals_through_the_export() {
         &[
             "pedals-only",
             "pedals",
-            // Past the calibration's first second: throttle floored,
-            // then the brake halfway, then both released.
-            "wait:1100",
+            // Once the pedals have rested for the guess's hold
+            // (rig::REST_HOLD, 2 s): throttle floored, then the brake
+            // halfway, then both released.
+            "wait:2100",
+            "pedals",
             "input:0:0,-32768,32767,0,0,0,0,0:0:-1",
             "pedals",
             "input:0:0,32767,0,0,0,0,0,0:0:-1",
@@ -322,15 +324,15 @@ fn a_game_without_directinput_8_reads_the_pedals_through_the_export() {
         ],
     );
     let all = r.all("pedals");
-    assert_eq!(all.len(), 4, "{:?}", r.lines);
-    assert_eq!(all[0], "1:0,0", "at rest: {:?}", r.lines);
-    assert_eq!(all[1], "1:65535,0", "{:?}", r.lines);
-    let (code, levels) = all[2].split_once(':').unwrap();
+    assert_eq!(all.len(), 5, "{:?}", r.lines);
+    assert_eq!(all[..2], ["1:0,0", "1:0,0"], "at rest: {:?}", r.lines);
+    assert_eq!(all[2], "1:65535,0", "{:?}", r.lines);
+    let (code, levels) = all[3].split_once(':').unwrap();
     let (throttle, brake) = levels.split_once(',').unwrap();
     let brake: u32 = brake.parse().unwrap();
     assert_eq!((code, throttle), ("1", "0"), "{:?}", r.lines);
     assert!((30_000..=36_000).contains(&brake), "halfway: {brake}");
-    assert_eq!(all[3], "1:0,0", "{:?}", r.lines);
+    assert_eq!(all[4], "1:0,0", "{:?}", r.lines);
 }
 
 #[test]
@@ -375,7 +377,8 @@ fn the_pedal_export_without_a_wheel_answers_by_mode() {
             "plug:0",
             "wait:2300",
             "pedals",
-            "wait:1100",
+            // The rest's hold (rig::REST_HOLD, 2 s) from the first reading.
+            "wait:2100",
             "pedals",
             "input:0:0,-32768,32767,0,0,0,0,0:0:-1",
             "pedals",

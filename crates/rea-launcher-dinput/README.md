@@ -91,8 +91,9 @@ only when the wheel will be there, and passes its decision, so both
 sides agree. Anything else in the variable leaves the file's mode.
 
 Without a calibration for the picked wheel, pedals are guessed from where
-their axes rest during the first second the game reads the wheel (a
-device's first reading can be all zeros). The launcher's calibration
+their axes rest once the same pedals have stayed at the same ends for
+2 s (`rig::REST_HOLD`; a device's first reading can be all zeros, or come
+from a pedal being pressed), and read released until then. The launcher's calibration
 (the Wheel tab's pedal wizard) is the reliable path.
 
 `fake = wheel` or `fake = wheel+pedals` adds **test-only** synthetic
@@ -261,7 +262,7 @@ int __stdcall rea_dinput_pedals(unsigned short out[2]);
 the first call the layer creates the system's DirectInput 8, picks and
 opens the wheel and pedals with the same plan, calibration and settings
 as the virtual wheel (`mode`, `device`, `pedals`, `invert_*`, the
-`gas_*`/`brake_*` calibration, the first-second guess without one), and
+`gas_*`/`brake_*` calibration, the 2 s rest guess without one), and
 acquires them **shared, in the background** (no window, no force
 feedback, so the game keeps its own access to the wheel). Each call
 writes throttle to `out[0]` and brake to `out[1]`, 0 released ..= 65535
