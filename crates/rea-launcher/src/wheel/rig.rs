@@ -187,7 +187,7 @@ pub fn profile(saved: Option<&Profile>, devices: &[Device], rig: Rig) -> Profile
     let same_model = |id: &DeviceId| (id.vid, id.pid) == (wheel.id.vid, wheel.id.pid);
     let mut profile = match saved {
         Some(p) if same_model(&p.wheel) => p.clone(),
-        _ => Profile::guess(wheel.id.clone(), &wheel.initial, None),
+        _ => Profile::guess(wheel.id.clone(), resting(wheel), None),
     };
     if let Some(pedals) = rig.pedals.map(|i| &devices[i])
         && profile
@@ -197,11 +197,39 @@ pub fn profile(saved: Option<&Profile>, devices: &[Device], rig: Rig) -> Profile
     {
         profile.forget_aux();
         profile.aux = Some(pedals.id.clone());
-        let (gas, brake) = resting_pedals(&pedals.initial);
+        let (gas, brake) = resting_pedals(resting_any(pedals));
         profile.gas = gas.map(|p| (Source::Aux, p)).or(profile.gas);
         profile.brake = brake.map(|p| (Source::Aux, p)).or(profile.brake);
     }
     profile
+}
+
+/// The wheel's reading to guess its pedals from: the first one, unless it
+/// shows no pedal resting at an end of its axis and the latest does.
+/// DirectInput's first reading after a device is acquired can be all
+/// zeros until the device sends its first report, and some wheels send
+/// one only when something moves (rea-launcher-sdk#5: a CSL DD's pedals
+/// were never found, so they read as released for the whole race).
+fn resting(wheel: &Device) -> &DeviceState {
+    let found = |s: &DeviceState| {
+        let (gas, brake) = super::guess_pedals(s);
+        gas.is_some() || brake.is_some()
+    };
+    if !found(&wheel.initial) && found(&wheel.state) {
+        &wheel.state
+    } else {
+        &wheel.initial
+    }
+}
+
+/// [`resting`] for a pedal device, whose every axis may be a pedal.
+fn resting_any(pedals: &Device) -> &DeviceState {
+    let found = |s: &DeviceState| resting_pedals(s).0.is_some();
+    if !found(&pedals.initial) && found(&pedals.state) {
+        &pedals.state
+    } else {
+        &pedals.initial
+    }
 }
 
 /// The first two axes of a pedal device resting beyond ±24000, as
@@ -652,6 +680,33 @@ mod tests {
         wheel.axes[0] = 500; // inside the deadzone after the lock
         assert_eq!(virtual_controls(&setup, &p, &wheel, None).steer, 0.0);
         assert_eq!(known::lookup(0x0eb7, 0x0020).unwrap().rotation, 1080);
+    }
+
+    /// rea-launcher-sdk#5: a CSL DD whose pedals are in the base, on
+    /// DirectInput axes 1 (Y) and 4 (Ry), resting at +32767 and travelling
+    /// negative; its first reading came back all zeros.
+    #[test]
+    fn pedals_are_found_when_the_first_reading_was_all_zeros() {
+        let mut csl = device(
+            "FANATEC CSL DD",
+            0x0eb7,
+            0x0020,
+            "{csl}",
+            Kind::Wheel,
+            vec![0; 8],
+        );
+        csl.state.axes = vec![1_200, 32_767, 0, 0, 32_767, 0, 0, 0];
+        let devices = [csl];
+        let rig = pick(&devices, &Setup::default(), None).unwrap();
+        let p = profile(None, &devices, rig);
+        assert_eq!(p.gas.map(|(_, a)| (a.axis, a.rest)), Some((1, 32_767)));
+        assert_eq!(p.brake.map(|(_, a)| (a.axis, a.rest)), Some((4, 32_767)));
+        let mut pressed = devices[0].state.clone();
+        pressed.axes[1] = -32_768;
+        pressed.axes[4] = 0;
+        let c = virtual_controls(&Setup::default(), &p, &pressed, None);
+        assert_eq!(c.accel, 1.0);
+        assert!((c.brake - 0.49).abs() < 0.02, "{}", c.brake);
     }
 
     #[test]

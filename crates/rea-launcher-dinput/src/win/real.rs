@@ -17,10 +17,10 @@ use rea_launcher::wheel::dinput::REAL_RANGE;
 use rea_launcher::wheel::rig::{self, Device};
 use windows_sys::Win32::Devices::HumanInterfaceDevice::{
     DI8DEVCLASS_GAMECTRL, DIDATAFORMAT, DIDC_FORCEFEEDBACK, DIDEVCAPS, DIDEVICEINSTANCEA,
-    DIDF_ABSAXIS, DIEDFL_ATTACHEDONLY, DIENUM_CONTINUE, DIJOYSTATE2, DIOBJECTDATAFORMAT,
-    DIPH_DEVICE, DIPROPDWORD, DIPROPHEADER, DIPROPRANGE, DISCL_BACKGROUND, DISCL_EXCLUSIVE,
-    DISCL_NONEXCLUSIVE, GUID_Button, GUID_POV, GUID_RxAxis, GUID_RyAxis, GUID_RzAxis, GUID_Slider,
-    GUID_XAxis, GUID_YAxis, GUID_ZAxis,
+    DIDEVICEOBJECTINSTANCEA, DIDF_ABSAXIS, DIEDFL_ATTACHEDONLY, DIENUM_CONTINUE, DIJOYSTATE2,
+    DIOBJECTDATAFORMAT, DIPH_BYOFFSET, DIPH_DEVICE, DIPROPDWORD, DIPROPHEADER, DIPROPRANGE,
+    DISCL_BACKGROUND, DISCL_EXCLUSIVE, DISCL_NONEXCLUSIVE, GUID_Button, GUID_POV, GUID_RxAxis,
+    GUID_RyAxis, GUID_RzAxis, GUID_Slider, GUID_XAxis, GUID_YAxis, GUID_ZAxis,
 };
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::core::{BOOL, GUID, HRESULT};
@@ -208,6 +208,29 @@ pub(super) unsafe fn attached(di: &Com<DirectInputVtbl>) -> Vec<Attached> {
         .collect()
 }
 
+/// Which of the eight `DIJOYSTATE2` axis slots ([`REAL_AXES`] order, at
+/// offsets 0, 4 .. 28 of the data format) the device has an object in:
+/// what SDL numbers, skipping the others, in the shared `wheel.ini`
+/// ([`rea_launcher::wheel::dinput::real_axis`]). All false when the
+/// device can't say (the test fakes).
+///
+/// [`REAL_AXES`]: rea_launcher::wheel::dinput::REAL_AXES
+///
+/// # Safety
+/// `com` is a live device whose data format is set.
+unsafe fn present_axes(com: &Com<DeviceVtbl>) -> [bool; 8] {
+    std::array::from_fn(|i| {
+        // SAFETY: a zeroed DIDEVICEOBJECTINSTANCEA is valid plain data.
+        let mut object: DIDEVICEOBJECTINSTANCEA = unsafe { std::mem::zeroed() };
+        object.dwSize = size_of::<DIDEVICEOBJECTINSTANCEA>() as u32;
+        // SAFETY: a live device (the caller's contract) and a sized
+        // structure that lives across the call.
+        hr::ok(unsafe {
+            (com.vtbl().get_object_info)(com.raw(), &mut object, 4 * i as u32, DIPH_BYOFFSET)
+        })
+    })
+}
+
 /// How often a lost device is acquired again.
 const RETRY: Duration = Duration::from_millis(500);
 
@@ -228,6 +251,10 @@ pub(super) enum Read {
 pub(super) struct Real {
     com: Com<DeviceVtbl>,
     pub device: Device,
+    /// Which of [`REAL_AXES`] the device has ([`present_axes`]).
+    ///
+    /// [`REAL_AXES`]: rea_launcher::wheel::dinput::REAL_AXES
+    pub present: [bool; 8],
     window: usize,
     /// Exclusive access is wanted (force feedback, a window to hold it on).
     wants_exclusive: bool,
@@ -260,9 +287,12 @@ impl Real {
             }
             (com.vtbl().set_property)(com.raw(), prop(PROP_RANGE), &range.diph);
         }
+        // SAFETY: a live device whose data format was just set.
+        let present = unsafe { present_axes(&com) };
         Ok(Real {
             com,
             device,
+            present,
             window: 0,
             wants_exclusive: false,
             exclusive: false,

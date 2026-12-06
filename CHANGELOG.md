@@ -9,6 +9,71 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+### Migration
+
+- **`rea_launcher_native::feeder::WheelInfo` has a new field, `path`**
+  (the OS device path SDL reports). Who: a launcher that builds a
+  `WheelInfo` itself (a test fixture); one that only reads it changes
+  nothing. Do: add `path: String::new()` (or the device's path). Verify:
+  the launcher builds.
+- **`rea_launcher_native::feeder::Tuning` has a new field,
+  `direct_drive_gain`, and direct-drive bases get half the game's force
+  feedback by default** (rea-teknoparrot-sega-series#6). Who: every hub
+  that feeds a game (`Feeding`). What changes for players: on a
+  direct-drive base (`wheel::known::direct_drive`: Fanatec CSL DD / GT DD
+  Pro, MOZA, PXN VD, Simucube) the game's forces play at 50 % unless the
+  launcher passes `direct_drive_gain: None` (the player chose a
+  strength). Do: a launcher that builds `Tuning { .. }` in full adds
+  `direct_drive_gain` (`None` when its own strength setting was set by
+  the player, else `Tuning::default().direct_drive_gain`); one using
+  `..Tuning::default()` changes nothing. Verify: the launcher builds; its
+  README tells direct-drive owners about the default.
+- **The DirectInput wheel layer (`rea-launcher-dinput`) now reads pedals
+  it used to miss** (rea-launcher-sdk#5). Who: CMR3, CMR04, CMR2005. What
+  changes for players: on a wheel whose first DirectInput reading is all
+  zeros for longer than a second (a Fanatec CSL DD standing still), the
+  pedals in its base are found once the first report arrives instead of
+  never; and when `rea_wheel.ini` has no calibration for the wheel's
+  model, the shared `wheel.ini` the hubs and rea-rad-mobile's wizard
+  write (`HubPaths::shared_wheel_file`) is used, renumbered from SDL's
+  axis numbers to the layer's, with its calibrated rest and peak (a CSL
+  DD's accelerator stopping at -21488 reads as floored there). The
+  launcher's own calibration still wins. Do: bump; nothing to change.
+  Verify: `scripts/wine-test` passes; with `log = on`, `rea_wheel.log`
+  says `calibration from the shared wheel.ini` (or `from rea_wheel.ini`,
+  or `guessed from where the pedals rest`) and lists the wheel's axes.
+
+### Added
+
+- `rea_launcher::hub::wheel_map`: the hub's calibrated wheel (`EmuWheel`)
+  as the emulators read it themselves: `dolphin_pedal` (Dolphin 2603+
+  expression with the exact rest and peak), `lindbergh_axis`
+  (`_INVERTED`, `_POSITIVE_HALF`/`_NEGATIVE_HALF`), `flycast_mapping`, `FlycastShift` and
+  `flycast_mapping_file` (a Flycast 2.7 NAOMI driving mapping with
+  full-axis triggers, F355's and Initial D's gear buttons), `chihiro_jvs` (xemu Chihiro fork `[chihiro.jvs]`
+  codes for a raw wheel, with only the game's own subsection), `span`,
+  `reach` and `EmuWheel::xemu_identity` (rea-teknoparrot-sega-series#7,
+  #8).
+- `rea_launcher_native::feeder::WheelInfo::{path, emu}`.
+- `rea_launcher::wheel::dinput::{real_axis, from_sdl_numbering}`: an
+  SDL-numbered calibration (the shared `wheel.ini`) on the layer's
+  `REAL_AXES`, given which axes the device has.
+- `rea_launcher::wheel::known::direct_drive`, `rea_launcher::ffb::{DIRECT_DRIVE_STRENGTH,
+  game_strength, centring_gain}`: a direct-drive base starts at 50 % of
+  the game's force feedback until the player sets a strength, and how
+  much a steering lock narrower than the wheel's rotation stiffens a
+  game's centring force (4× for a 1080° wheel at 270°;
+  rea-teknoparrot-sega-series#6).
+- `rea_launcher_dinput::devices::Merge::{with_shared, calibration}`.
+
+### Fixed
+
+- `rea_launcher::wheel::rig::profile`: guesses the pedals from the latest
+  reading when the first one shows none (DirectInput's all-zero first
+  reading), in the launcher's Wheel tab as in the game.
+- `rea_launcher_dinput::devices::Merge::profile`: a guess that found no
+  pedals keeps following the readings after the one-second window.
+
 ## [0.12.10] - 2026-12-04
 
 ### Added

@@ -157,6 +157,9 @@ assert!(push_right.direction[0] < 0 && push_right.level > 0);
 
 ## Migration
 
+Unreleased: `feeder::WheelInfo` has a `path` field (SDL's device path);
+a launcher that builds one itself adds it (`CHANGELOG.md`).
+
 v0.10.0: `group`, `supervise` and `feeder` are new, behind features of
 their own; nothing changes for a launcher that doesn't turn them on. A
 TeknoParrot hub replaces its `proc.rs`, `win32.rs`, the run loop of

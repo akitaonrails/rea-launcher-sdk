@@ -51,6 +51,50 @@ impl Default for FfbSettings {
     }
 }
 
+/// The strength, in percent of the game's own force feedback, a launcher
+/// that passes the game's forces through (the hubs' `force_feedback`,
+/// 0..=200) starts a direct-drive base at
+/// ([`crate::wheel::known::direct_drive`]) until the player sets one: the
+/// same 50 the DirectInput wheel layer starts every wheel at
+/// ([`FfbSettings::default`]). A cabinet's centring force at full
+/// strength set a Fanatec CSL DD rocking from lock to lock until its own
+/// protection cut it out (rea-teknoparrot-sega-series#6).
+pub const DIRECT_DRIVE_STRENGTH: u8 = 50;
+
+/// The strength to play the game's forces at: the player's `set` value,
+/// else [`DIRECT_DRIVE_STRENGTH`] on a direct-drive base and the game's
+/// own (100) on other wheels.
+pub fn game_strength(set: Option<u8>, direct_drive: bool) -> u8 {
+    set.unwrap_or(if direct_drive {
+        DIRECT_DRIVE_STRENGTH
+    } else {
+        100
+    })
+}
+
+/// How much stiffer a game's centring force is on the real wheel than on
+/// the game's own wheel, for a wheel of `rotation` degrees read at
+/// `lock` ([`crate::wheel::apply_lock`]): the game pushes back in
+/// proportion to *its* steering angle, which is the real angle times
+/// `rotation / lock`, so a 1080° wheel at the cabinets' 270° feels a
+/// spring four times as stiff. With a direct-drive base's torque and its
+/// low damping that is what turns the centring into an oscillation; a
+/// wider lock (or `Full`) lowers it as much as the strength does. 1 at
+/// `Full`.
+pub fn centring_gain(rotation: u16, lock: crate::wheel::SteeringLock) -> f32 {
+    match lock {
+        crate::wheel::SteeringLock::Full => 1.0,
+        crate::wheel::SteeringLock::Degrees(d) => {
+            let rotation = if rotation <= 1 {
+                crate::wheel::known::GENERIC_ROTATION
+            } else {
+                rotation
+            };
+            (f32::from(rotation) / f32::from(d.max(1))).max(1.0)
+        }
+    }
+}
+
 /// Forces for the device, each already scaled by the settings.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct FfbOutput {
@@ -298,6 +342,27 @@ pub fn test_pattern(elapsed_ms: u64, s: &FfbSettings) -> Option<FfbOutput> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_direct_drive_base_starts_at_half_the_games_strength() {
+        assert_eq!(game_strength(None, true), DIRECT_DRIVE_STRENGTH);
+        assert_eq!(game_strength(None, false), 100);
+        assert_eq!(
+            game_strength(Some(150), true),
+            150,
+            "the player's choice stays"
+        );
+    }
+
+    #[test]
+    fn a_narrow_lock_stiffens_the_games_centring() {
+        use crate::wheel::SteeringLock;
+        assert_eq!(centring_gain(1080, SteeringLock::Degrees(270)), 4.0);
+        assert_eq!(centring_gain(1080, SteeringLock::Degrees(540)), 2.0);
+        assert_eq!(centring_gain(1080, SteeringLock::Full), 1.0);
+        assert_eq!(centring_gain(270, SteeringLock::Degrees(900)), 1.0);
+        assert_eq!(centring_gain(0, SteeringLock::Degrees(450)), 2.0);
+    }
 
     const DT: f32 = 1.0 / 250.0;
     /// rea-rad-mobile's top speed, in its game units.

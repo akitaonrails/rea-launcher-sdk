@@ -237,12 +237,26 @@ impl Rig {
         let setup = &config().setup;
         self.merge = opened.wheel.as_ref().map(|w| {
             let pedals = opened.pedals.as_ref().map(|p| p.device.clone());
-            Merge::new(
+            let shared = super::shared()
+                .and_then(|p| rea_launcher::wheel::dinput::from_sdl_numbering(p, &w.present));
+            let merge = Merge::new(
                 setup.clone(),
                 config().profile.clone(),
                 w.device.clone(),
                 pedals,
             )
+            .with_shared(shared);
+            log!(
+                "{}: axes {:?}; calibration {}",
+                w.device.id.name,
+                w.present,
+                match (merge.calibration(), config().profile.as_ref()) {
+                    (Some(c), Some(own)) if c == own => "from rea_wheel.ini",
+                    (Some(_), _) => "from the shared wheel.ini",
+                    (None, _) => "guessed from where the pedals rest",
+                }
+            );
+            merge
         });
         self.wheel = opened.wheel;
         self.pedals = opened.pedals;
