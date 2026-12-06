@@ -29,7 +29,7 @@ made that copy the reference.
 | `pad` | XInput state parsing and settings-window navigation by edges; `PadNav::with_repeat` for list menus |
 | `wheel` | Wheels, pedals and pads as racing controls: known wheels, `classify`, spare interfaces, `pick_wheel`, steering lock, curves, pedals, `WheelProfile<B>` (`wheel.ini`), the setup `wizard`, `pad_map`, `Script` (a timed input script for headless runs); `dinput` (the in-game DirectInput layer's `rea_wheel.ini`, `HEADER`; `dinput::options`: the wheel settings as launcher options, `OPTIONS`, `Setup::apply`/`value`/`to_launcher_cfg`) and `rig` (the devices behind its virtual wheel: `pick`, `profile`, `virtual_controls`, `shows_virtual_wheel`, `calibrate`, `save`, `WheelDevices`) (docs/playbooks/wheels-and-ffb.md) |
 | `procs` | Finding a game session's processes: `descendants` (parent and creation time), `environ_has`, `is_zombie`, `cmdline`, `under_dir`; read by `rea-launcher-native`'s `group` |
-| `ffb` | Synthetic force feedback from a normalised `CarState` (`SyntheticFfb`, `Tuning::ARCADE`), the menu's `test_pattern` |
+| `ffb` | Synthetic force feedback from a normalised `CarState` (`SyntheticFfb`, `Tuning::ARCADE`), the menu's `test_pattern`; a game's own forces shaped for the wheel (`Shaping::{GEARED, DIRECT_DRIVE, NONE}`, `GameShaper`: slew limit, damper and friction floors; direct-drive bases get a 0.30 damper because a game's late centring rocks an undamped base at any strength), `DIRECT_DRIVE_STRENGTH`, `centring_gain` |
 | `log` | `launcher.log` with a size cap; opt-in `per_run` (previous run kept as `.old`) and `timestamps` |
 | `args` | Windows command-line quoting |
 | `instance` | One launcher at a time without the play helper (native Linux): `instance::single`, a `flock` |

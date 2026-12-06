@@ -9,6 +9,35 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+### Migration
+
+- **`rea_launcher_native::feeder::Tuning` has two new fields, `shaping`
+  and `direct_drive_shaping`, and a game's own force feedback is now
+  shaped by default** (rea-teknoparrot-sega-series#6). Who: every hub
+  that feeds a game (`Feeding`): Sega, Initial D, Wangan and Nintendo.
+  What changes for players: once the game has sent force feedback, its
+  constant force is slew-limited (16 full scales a second) and a damper
+  and friction are always under it (the game's own when stronger): 0.05
+  and 0.04 on geared and belted wheels, 0.30 and 0.04 on direct-drive
+  bases, scaled with the strength. A game that sends none (no motor)
+  gets nothing added; Dolphin's synthetic force feedback is not touched
+  (the `Wire::force` override replaces the game's). Do: a launcher that
+  builds `Tuning` field by field adds `..Tuning::default()` (or sets both
+  fields; `ffb::Shaping::NONE` keeps the old pass-through). Verify: the
+  launcher builds; on a wheel, a game's centring still pulls to the
+  centre, a little heavier.
+
+### Fixed
+
+- A game that centres the wheel itself (SEGA Rally 3, Daytona
+  Championship USA through windowsarcadeloader) no longer rocks a
+  direct-drive base from lock to lock: the hubs played its forces as a
+  bare constant force, a spring tens of milliseconds late with no
+  damping, which oscillates at any strength (`ffb::{Shaping,
+  GameShaper}`, `feeder::Tuning::shaping_for`; a plant model in `ffb`'s
+  tests shows the loop rocking unshaped at 25–200 % and settling shaped,
+  with up to 60 ms more latency) (rea-teknoparrot-sega-series#6).
+
 ## [0.13.0] - 2026-12-06
 
 ### Migration

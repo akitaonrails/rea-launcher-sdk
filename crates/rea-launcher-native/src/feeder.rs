@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use rea_launcher::ffb::FfbOutput;
+use rea_launcher::ffb::{FfbOutput, GameShaper, Shaping};
 use rea_launcher::hub::HubPaths;
 use rea_launcher::wal::{Ffb, Out};
 use rea_launcher::wheel::{
@@ -94,6 +94,16 @@ pub struct Tuning {
     /// cabinet's forces at full strength rock a direct-drive base from
     /// lock to lock (rea-teknoparrot-sega-series#6).
     pub direct_drive_gain: Option<f32>,
+    /// How the game's own forces are shaped on a geared or belted wheel
+    /// ([`Shaping::GEARED`]) and on a direct-drive base
+    /// ([`Shaping::DIRECT_DRIVE`]): slew-limited, over a damper and
+    /// friction floor, once the game has sent force feedback. A game that
+    /// centres the wheel itself through its frame and the pipes is a
+    /// delayed spring: undamped, it rocks a direct-drive base from lock to
+    /// lock at any strength (rea-teknoparrot-sega-series#6).
+    /// [`Shaping::NONE`] plays the game's forces as they come.
+    pub shaping: Shaping,
+    pub direct_drive_shaping: Shaping,
 }
 
 impl Tuning {
@@ -103,6 +113,15 @@ impl Tuning {
             ffb_gain: 0.0,
             direct_drive_gain: None,
             ..Tuning::default()
+        }
+    }
+
+    /// The shaping for the driving wheel `vid`:`pid`.
+    pub fn shaping_for(&self, vid: u16, pid: u16) -> Shaping {
+        if rea_launcher::wheel::known::direct_drive(vid, pid) {
+            self.direct_drive_shaping
+        } else {
+            self.shaping
         }
     }
 
@@ -122,6 +141,8 @@ impl Default for Tuning {
             lock: SteeringLock::DEFAULT,
             ffb_gain: 1.0,
             direct_drive_gain: Some(f32::from(rea_launcher::ffb::DIRECT_DRIVE_STRENGTH) / 100.0),
+            shaping: Shaping::GEARED,
+            direct_drive_shaping: Shaping::DIRECT_DRIVE,
         }
     }
 }
@@ -382,6 +403,10 @@ struct Fed {
     wire: Box<dyn Wire>,
     tuning: Tuning,
     ffb: Ffb,
+    /// The game has sent force feedback (the shaping's floors wait for
+    /// it: a game without a motor leaves the wheel alone).
+    forcing: bool,
+    shaper: GameShaper,
     last: String,
     sent: Option<Instant>,
 }
@@ -393,6 +418,8 @@ impl Fed {
             wire,
             tuning,
             ffb: Ffb::default(),
+            forcing: false,
+            shaper: GameShaper::default(),
             last: String::new(),
             sent: None,
         }
@@ -410,9 +437,21 @@ impl Fed {
         Ok(())
     }
 
-    /// The force for the driving device `vid`:`pid` ([`Tuning::gain_for`]).
+    /// One line the game wrote.
+    fn output(&mut self, line: &str) {
+        self.forcing |= self.wire.output(line, &mut self.ffb);
+    }
+
+    /// The force for the driving device `vid`:`pid` ([`Tuning::gain_for`],
+    /// [`Tuning::shaping_for`]).
     fn force(&mut self, frame: &Frame, vid: u16, pid: u16) -> FfbOutput {
-        let game = self.ffb.scaled(self.tuning.gain_for(vid, pid));
+        let shaping = if self.forcing {
+            self.tuning.shaping_for(vid, pid)
+        } else {
+            Shaping::NONE
+        };
+        let gain = self.tuning.gain_for(vid, pid);
+        let game = self.shaper.shape(frame.dt, self.ffb.0, gain, &shaping);
         self.wire.force(game, frame)
     }
 }
@@ -456,7 +495,7 @@ fn run<B: Control + Send>(
                 }
                 Ok(Command::Output(line)) => {
                     if let Some(f) = fed.as_mut() {
-                        f.wire.output(&line, &mut f.ffb);
+                        f.output(&line);
                     }
                 }
                 Ok(Command::Detach) => {
@@ -943,6 +982,64 @@ mod tests {
         };
         assert_eq!(chosen.gain_for(0x0eb7, 0x0020), 1.5);
         assert_eq!(Tuning::silent().gain_for(0x0eb7, 0x0020), 0.0);
+    }
+
+    /// rea-teknoparrot-sega-series#6: the game's forces are slew-limited
+    /// over a damper and friction floor once it sends any, the direct-drive
+    /// floor on a direct-drive base; nothing is added before.
+    #[test]
+    fn the_games_forces_are_shaped_once_it_sends_some() {
+        struct Plain;
+        impl Wire for Plain {
+            fn encode(&mut self, _: &Frame) -> String {
+                String::new()
+            }
+        }
+        let frame = Frame {
+            dt: 0.004,
+            ..Frame::default()
+        };
+        let fed = || Fed::new(Box::new(io::sink()), Box::new(Plain), Tuning::default());
+        let (dd, g29) = ((0x0eb7, 0x0020), (0x046d, 0xc24f));
+
+        let mut quiet = fed();
+        quiet.output("ffb: hello from the loader's log");
+        assert_eq!(quiet.force(&frame, dd.0, dd.1), FfbOutput::default());
+
+        let mut f = fed();
+        f.output("out 0 1 10000");
+        assert_eq!(
+            f.force(&frame, dd.0, dd.1),
+            FfbOutput {
+                constant: 16.0 * 0.004 * 0.5,
+                damper: 0.30 * 0.5,
+                friction: 0.04 * 0.5,
+                rumble: 0.0,
+            }
+        );
+        let mut f = fed();
+        f.output("out 0 1 -10000");
+        assert_eq!(
+            f.force(&frame, g29.0, g29.1),
+            FfbOutput {
+                constant: -16.0 * 0.004,
+                damper: 0.05,
+                friction: 0.04,
+                rumble: 0.0,
+            }
+        );
+        let raw = Tuning {
+            shaping: Shaping::NONE,
+            ..Tuning::default()
+        };
+        let mut f = Fed::new(Box::new(io::sink()), Box::new(Plain), raw);
+        f.output("out 0 1 -10000");
+        assert_eq!(f.force(&frame, g29.0, g29.1).constant, -1.0, "as before");
+        assert_eq!(
+            Tuning::default().shaping_for(dd.0, dd.1),
+            Shaping::DIRECT_DRIVE
+        );
+        assert_eq!(Tuning::default().shaping_for(g29.0, g29.1), Shaping::GEARED);
     }
 
     /// A CSL DD with the pedals in the base, as the hubs hand it to an

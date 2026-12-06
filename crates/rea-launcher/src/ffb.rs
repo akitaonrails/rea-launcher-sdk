@@ -95,6 +95,99 @@ pub fn centring_gain(rotation: u16, lock: crate::wheel::SteeringLock) -> f32 {
     }
 }
 
+/// How a game's own force feedback is shaped before a wheel plays it, the
+/// way Wanszai's wrappers shape a drive board's (docs/playbooks/
+/// wheels-and-ffb.md, "Shaping a game's forces"): the constant force is
+/// slew-limited and a damper and a little friction are always under it.
+///
+/// Why: a game that pushes the wheel back in proportion to the steering it
+/// read closes the centring loop itself, through its own frame and the
+/// pipes to and from it (tens of milliseconds). A delayed spring with no
+/// damping is unstable at *any* strength: a cabinet's geared, belted motor
+/// damped it, a direct-drive base does not, and a Fanatec CSL DD rocked
+/// from lock to lock in SEGA Rally 3 and Daytona Championship USA until
+/// its own protection cut it out (rea-teknoparrot-sega-series#6). Halving
+/// the strength halves the spring and the damper alike, so the loop stays
+/// as stable as at full strength: the floors scale with the strength.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shaping {
+    /// Full-scale changes of the constant force per second
+    /// (`f32::INFINITY`: none).
+    pub slew_per_sec: f32,
+    /// The least damper coefficient (0..1) played at the game's strength;
+    /// the game's own when it asks for more.
+    pub damper: f32,
+    /// The least friction coefficient (0..1), likewise.
+    pub friction: f32,
+}
+
+impl Shaping {
+    /// The game's forces as they come (the SDK before v0.14.0).
+    pub const NONE: Shaping = Shaping {
+        slew_per_sec: f32::INFINITY,
+        damper: 0.0,
+        friction: 0.0,
+    };
+
+    /// Geared and belted wheels: Wanszai's Daytona USA 2 defaults (slew
+    /// 16 full scales a second, the middle of its three rates; damper
+    /// 0.05, the stopped car's; friction 0.04), the same in his Scud Race.
+    pub const GEARED: Shaping = Shaping {
+        slew_per_sec: 16.0,
+        damper: 0.05,
+        friction: 0.04,
+    };
+
+    /// Direct-drive bases ([`crate::wheel::known::direct_drive`]): the same
+    /// slew and friction, and the damper Wanszai's wrappers reach at top
+    /// speed (0.30), which is what the game's delayed centring needs on a
+    /// base that has no damping of its own (the plant model in this
+    /// module's tests).
+    pub const DIRECT_DRIVE: Shaping = Shaping {
+        slew_per_sec: 16.0,
+        damper: 0.30,
+        friction: 0.04,
+    };
+
+    /// [`Shaping::DIRECT_DRIVE`] or [`Shaping::GEARED`].
+    pub fn for_wheel(direct_drive: bool) -> Shaping {
+        if direct_drive {
+            Shaping::DIRECT_DRIVE
+        } else {
+            Shaping::GEARED
+        }
+    }
+}
+
+/// Plays a game's forces through a [`Shaping`]; one per game run.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct GameShaper {
+    constant: f32,
+}
+
+impl GameShaper {
+    /// The forces for the wheel `dt` seconds after the last call: `game`
+    /// as the game last set it (unscaled, as [`crate::wal::Ffb`] keeps
+    /// it), shaped by `s`, then scaled by `gain` (the strength, 1.0 = the
+    /// game's; 0 turns everything off, floors included).
+    pub fn shape(&mut self, dt: f32, game: FfbOutput, gain: f32, s: &Shaping) -> FfbOutput {
+        let target = game.constant.clamp(-1.0, 1.0);
+        let step = s.slew_per_sec * dt.clamp(0.0, 0.25);
+        self.constant = if step.is_finite() {
+            self.constant + (target - self.constant).clamp(-step, step)
+        } else {
+            target
+        };
+        let gain = gain.max(0.0);
+        FfbOutput {
+            constant: (self.constant * gain).clamp(-1.0, 1.0),
+            damper: (game.damper.max(s.damper) * gain).clamp(0.0, 1.0),
+            friction: (game.friction.max(s.friction) * gain).clamp(0.0, 1.0),
+            rumble: (game.rumble * gain).clamp(0.0, 1.0),
+        }
+    }
+}
+
 /// Forces for the device, each already scaled by the settings.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct FfbOutput {
@@ -362,6 +455,287 @@ mod tests {
         assert_eq!(centring_gain(1080, SteeringLock::Full), 1.0);
         assert_eq!(centring_gain(270, SteeringLock::Degrees(900)), 1.0);
         assert_eq!(centring_gain(0, SteeringLock::Degrees(450)), 2.0);
+    }
+
+    /// A wheel on a game that closes the centring loop itself, as SEGA Rally
+    /// 3 and Daytona Championship USA do through windowsarcadeloader:
+    ///
+    /// - the feeder reads the wheel every 4 ms and hands the game its
+    ///   steering, which the game sees `IN_DELAY` later;
+    /// - the game, 60 times a second, pushes back in proportion to the
+    ///   steering it read (full force at full lock), quantised to the 15
+    ///   steps of its port byte, and the force reaches the feeder
+    ///   `OUT_DELAY` later (the loader's 4 ms sampler, the pipe);
+    /// - the feeder shapes it and the wheel plays it: a constant force, a
+    ///   damper (DirectInput's: the coefficient times the base's torque,
+    ///   in proportion to the speed up to `DAMPER_FULL_SPEED`) and
+    ///   friction.
+    ///
+    /// The bases' numbers are assumptions, not measurements (we have no CSL
+    /// DD): a direct-drive base with a rim (8 N·m, 0.04 kg·m², almost no
+    /// damping of its own), and a cabinet's geared motor on a 270° wheel (3
+    /// N·m, a heavy column, strongly damped).
+    mod plant {
+        use super::*;
+
+        const H: f32 = 0.000_5;
+        const TICK: f32 = 0.004;
+        const FRAME: f32 = 1.0 / 60.0;
+        const IN_DELAY: f32 = 0.008;
+        const OUT_DELAY: f32 = 0.008;
+        /// The speed (rad/s) at which a DirectInput damper gives its whole
+        /// coefficient; device-defined, [U] for the CSL DD.
+        const DAMPER_FULL_SPEED: f32 = std::f32::consts::TAU;
+
+        #[derive(Clone, Copy)]
+        pub struct Base {
+            pub torque: f32,
+            pub inertia: f32,
+            pub damping: f32,
+            pub coulomb: f32,
+            pub rotation_deg: f32,
+        }
+
+        pub const CSL_DD: Base = Base {
+            torque: 8.0,
+            inertia: 0.04,
+            damping: 0.005,
+            coulomb: 0.02,
+            rotation_deg: 1080.0,
+        };
+
+        pub const CABINET: Base = Base {
+            torque: 3.0,
+            inertia: 0.15,
+            damping: 0.5,
+            coulomb: 0.1,
+            rotation_deg: 270.0,
+        };
+
+        /// The game's force for the steering it read: −steer, in 15 steps
+        /// (SEGA Rally 3's `16 − |force| × 15` byte), toward zero.
+        fn game_force(steer: f32) -> f32 {
+            let f = (-steer).clamp(-1.0, 1.0);
+            (f.abs() * 15.0).floor() / 15.0 * f.signum()
+        }
+
+        /// What a run did after the driver let go of the wheel turned
+        /// `start_deg` with the cabinets' 270° lock: the swing (peak to
+        /// peak, degrees) and the largest angle over the last two seconds
+        /// of `secs`.
+        pub struct Run {
+            pub swing_deg: f32,
+            pub max_deg: f32,
+        }
+
+        pub fn run(base: Base, shaping: Shaping, gain: f32, start_deg: f32, secs: f32) -> Run {
+            run_late(base, shaping, gain, start_deg, secs, 0.0)
+        }
+
+        /// [`run`] with the game's force reaching the feeder `late` seconds
+        /// later still (a slower host, Wine, a busy pipe).
+        pub fn run_late(
+            base: Base,
+            shaping: Shaping,
+            gain: f32,
+            start_deg: f32,
+            secs: f32,
+            late: f32,
+        ) -> Run {
+            let half_lock = 135f32.to_radians();
+            let stop = (base.rotation_deg / 2.0).to_radians();
+            let (mut theta, mut omega) = (start_deg.to_radians(), 0.0f32);
+            let mut shaper = GameShaper::default();
+            let mut game = FfbOutput::default();
+            let mut out = FfbOutput::default();
+            // (time it arrives, value)
+            let mut to_game: Vec<(f32, f32)> = Vec::new();
+            let mut to_feeder: Vec<(f32, f32)> = Vec::new();
+            let (mut steer_seen, mut next_tick, mut next_frame) = (0.0f32, 0.0f32, 0.0f32);
+            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+            let mut t = 0.0f32;
+            while t < secs {
+                if t >= next_tick {
+                    next_tick += TICK;
+                    to_game.push((t + IN_DELAY, (theta / half_lock).clamp(-1.0, 1.0)));
+                    while let Some(&(at, f)) = to_feeder.first() {
+                        if at > t {
+                            break;
+                        }
+                        game.constant = f;
+                        to_feeder.remove(0);
+                    }
+                    out = shaper.shape(TICK, game, gain, &shaping);
+                }
+                if t >= next_frame {
+                    next_frame += FRAME;
+                    while let Some(&(at, s)) = to_game.first() {
+                        if at > t {
+                            break;
+                        }
+                        steer_seen = s;
+                        to_game.remove(0);
+                    }
+                    to_feeder.push((t + OUT_DELAY + late, game_force(steer_seen)));
+                }
+                let damper =
+                    out.damper * base.torque * (omega / DAMPER_FULL_SPEED).clamp(-1.0, 1.0);
+                let drive = out.constant * base.torque - damper - base.damping * omega;
+                let grip = out.friction * base.torque + base.coulomb;
+                // friction holds a wheel at rest that it can hold, and
+                // stops one rather than turning it around
+                if omega == 0.0 {
+                    if drive.abs() > grip {
+                        omega = (drive - grip * drive.signum()) / base.inertia * H;
+                    }
+                } else {
+                    let next = omega + (drive - grip * omega.signum()) / base.inertia * H;
+                    omega = if next.signum() == omega.signum() {
+                        next
+                    } else {
+                        0.0
+                    };
+                }
+                theta += omega * H;
+                if theta.abs() > stop {
+                    theta = theta.clamp(-stop, stop);
+                    omega = 0.0;
+                }
+                if t > secs - 2.0 {
+                    lo = lo.min(theta);
+                    hi = hi.max(theta);
+                }
+                t += H;
+            }
+            Run {
+                swing_deg: (hi - lo).to_degrees(),
+                max_deg: lo.abs().max(hi.abs()).to_degrees(),
+            }
+        }
+    }
+
+    #[test]
+    fn the_games_delayed_centring_rocks_an_unshaped_direct_drive_base_at_any_strength() {
+        use plant::*;
+        for gain in [1.0, 0.5, 0.25] {
+            let r = run(CSL_DD, Shaping::NONE, gain, 45.0, 8.0);
+            assert!(
+                r.swing_deg > 90.0,
+                "strength {gain}: the wheel keeps swinging ({} degrees)",
+                r.swing_deg
+            );
+        }
+    }
+
+    #[test]
+    fn the_cabinets_own_damping_kept_the_same_loop_still() {
+        let r = plant::run(plant::CABINET, Shaping::NONE, 1.0, 45.0, 8.0);
+        assert!(r.swing_deg < 1.0, "{} degrees", r.swing_deg);
+    }
+
+    #[test]
+    fn shaped_the_direct_drive_base_settles_at_every_strength_and_latency() {
+        use plant::*;
+        for late in [0.0, 0.02, 0.04, 0.06] {
+            for gain in [2.0, 1.0, 0.5, 0.25] {
+                let r = run_late(CSL_DD, Shaping::DIRECT_DRIVE, gain, 45.0, 8.0, late);
+                assert!(
+                    r.swing_deg < 1.0 && r.max_deg < 12.0,
+                    "strength {gain}, {late} s later: swing {} max {} degrees",
+                    r.swing_deg,
+                    r.max_deg
+                );
+            }
+        }
+        let r = run(CSL_DD, Shaping::DIRECT_DRIVE, 0.5, 540.0, 8.0);
+        assert!(
+            r.swing_deg < 1.0 && r.max_deg < 12.0,
+            "from full lock: {}",
+            r.max_deg
+        );
+    }
+
+    #[test]
+    fn a_geared_wheels_floor_is_too_little_for_a_direct_drive_base() {
+        use plant::*;
+        let r = run_late(CSL_DD, Shaping::GEARED, 0.5, 45.0, 8.0, 0.04);
+        assert!(r.swing_deg > 90.0, "{} degrees", r.swing_deg);
+        // and slew limiting alone does nothing for the loop
+        let slew = Shaping {
+            damper: 0.0,
+            friction: 0.0,
+            ..Shaping::DIRECT_DRIVE
+        };
+        let r = run(CSL_DD, slew, 0.5, 45.0, 8.0);
+        assert!(r.swing_deg > 90.0, "{} degrees", r.swing_deg);
+    }
+
+    #[test]
+    fn shaping_keeps_the_cabinet_still() {
+        let r = plant::run(plant::CABINET, Shaping::GEARED, 1.0, 45.0, 8.0);
+        assert!(r.swing_deg < 1.0, "{} degrees", r.swing_deg);
+    }
+
+    #[test]
+    fn the_shapings_effect_parameters() {
+        assert_eq!(
+            Shaping::GEARED,
+            Shaping {
+                slew_per_sec: 16.0,
+                damper: 0.05,
+                friction: 0.04
+            }
+        );
+        assert_eq!(
+            Shaping::DIRECT_DRIVE,
+            Shaping {
+                slew_per_sec: 16.0,
+                damper: 0.30,
+                friction: 0.04
+            }
+        );
+        assert_eq!(Shaping::for_wheel(true), Shaping::DIRECT_DRIVE);
+        assert_eq!(Shaping::for_wheel(false), Shaping::GEARED);
+
+        // a full push from the game, at the direct-drive base's 50 %
+        let push = FfbOutput {
+            constant: 1.0,
+            ..FfbOutput::default()
+        };
+        let mut s = GameShaper::default();
+        let first = s.shape(0.004, push, 0.5, &Shaping::DIRECT_DRIVE);
+        assert_eq!(
+            first,
+            FfbOutput {
+                constant: 16.0 * 0.004 * 0.5,
+                damper: 0.15,
+                friction: 0.02,
+                rumble: 0.0
+            }
+        );
+        // full scale after 1/16 s
+        let mut out = first;
+        for _ in 0..15 {
+            out = s.shape(0.004, push, 0.5, &Shaping::DIRECT_DRIVE);
+        }
+        assert!((out.constant - 0.5).abs() < 1e-5, "{}", out.constant);
+
+        // the game's damper (Initial D's centring) wins when stronger
+        let id = FfbOutput {
+            damper: 0.8,
+            rumble: 0.5,
+            ..FfbOutput::default()
+        };
+        let out = GameShaper::default().shape(0.004, id, 1.0, &Shaping::DIRECT_DRIVE);
+        assert_eq!((out.damper, out.friction, out.rumble), (0.8, 0.04, 0.5));
+
+        // strength 0 is off, floors included; NONE passes the game through
+        let off = GameShaper::default().shape(0.004, push, 0.0, &Shaping::DIRECT_DRIVE);
+        assert_eq!(off, FfbOutput::default());
+        let raw = GameShaper::default().shape(0.004, push, 1.0, &Shaping::NONE);
+        assert_eq!(raw, push);
+        let raw = GameShaper::default().shape(0.0, push, 1.0, &Shaping::NONE);
+        assert_eq!(raw.constant, 1.0, "no slew even at dt 0");
     }
 
     const DT: f32 = 1.0 / 250.0;
