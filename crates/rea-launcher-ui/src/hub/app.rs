@@ -875,13 +875,18 @@ fn zoom_to_design(ctx: &egui::Context) {
     }
 }
 
-/// The monitor's size in pixels, when the platform says.
+/// The monitor's size in pixels, when the platform says. egui gives it in
+/// points at this pass's zoom (egui-winit divides by the native scale times
+/// the zoom), and the hub zooms its design to the screen
+/// ([`zoom_to_design`]): on Wayland, where the monitor is known only after
+/// the first frames, the native scale alone made every 16:9 screen 1280×720.
 fn monitor_pixels(ctx: &egui::Context) -> Option<(u32, u32)> {
     ctx.input(|i| {
-        let px = i.viewport().native_pixels_per_point.unwrap_or(1.0);
+        let px = i.pixels_per_point;
         i.viewport()
             .monitor_size
             .map(|m| ((m.x * px).round() as u32, (m.y * px).round() as u32))
+            .filter(|&(w, h)| w > 0 && h > 0)
     })
 }
 

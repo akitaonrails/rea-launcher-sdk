@@ -9,6 +9,23 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+### Migration
+
+- Hub launchers on Wayland: the hub now measures the monitor in pixels
+  (`monitor_size` times egui's pixels per point, the zoom included). Before,
+  every 16:9 screen measured 1280×720 and a Steam Deck 1152×720 (not a Deck),
+  so the Recommended look was drawn and shown at 1280×720 and the Steam Deck
+  look was never picked by itself. Nothing to change in a launcher; a
+  player's saved look is kept, only a first start (no settings file yet)
+  gets the right size. Verify: the hub tests pass, and on a Wayland desktop
+  a new game's settings say your screen's size.
+
+### Fixed
+
+- `rea_launcher_ui::hub`: the monitor measured at the hub's zoom
+  (`hub::tests::the_screen_is_measured_in_pixels_whatever_the_zoom`;
+  rea-teknoparrot-initial-d-series#33).
+
 ## [0.12.10] - 2026-12-04
 
 ### Added

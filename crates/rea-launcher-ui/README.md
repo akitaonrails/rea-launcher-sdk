@@ -406,6 +406,14 @@ native Linux window from `pad::joystick::Joysticks::buttons()`.
 What changes for a launcher when it moves to a new version of this crate.
 Behaviour not listed is the same.
 
+### Unreleased
+
+- **Hub screen size on Wayland.** `HubApp` measures the monitor as egui's
+  `monitor_size` times the pass's pixels per point (the hub's zoom
+  included), not the native scale alone: the looks a hub picks for a new
+  game now match the screen (before: 1280×720 for every 16:9 screen on
+  Wayland). No code change in a launcher.
+
 ### v0.4.0
 
 - **Light palettes** (CMR2005): `theme::install`/`set_palette` now give
