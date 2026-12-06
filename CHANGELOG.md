@@ -77,6 +77,19 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   game's centring force (4× for a 1080° wheel at 270°;
   rea-teknoparrot-sega-series#6).
 - `rea_launcher_dinput::devices::Merge::{with_shared, calibration}`.
+- `rea-launcher-dinput` tests: `fake = wheel big`, a test-only fake wheel
+  with 8 axes and 128 buttons (a direct-drive base such as a Logitech
+  RS50), and a Wine test that the game still gets the one 4-axis,
+  32-button virtual wheel from it. The fake no longer overflows its button
+  mask past 32 buttons.
+
+### Changed
+
+- `rea-launcher-dinput`: with `log = on`, `rea_wheel.log` names each step
+  before the layer calls the driver for it (listing the controllers,
+  reading each one's capabilities, opening the wheel and pedals), so a log
+  cut short by a crash in a driver says which call and which device it was
+  in (rea-outrun-2006#7). Log only; nothing else changes.
 
 ### Fixed
 

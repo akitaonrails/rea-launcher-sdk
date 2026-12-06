@@ -263,7 +263,10 @@ DirectInput before its plugins load, or that loads `dinput8` with
   Words after the set give the fake wheel a driver's quirks:
   `unplugged` (not there at the start), `busy` (held by another
   program), `nogain`, `norestart`, `broken` (can't be opened),
-  `lockedprops` (autocentre and gain only while unacquired).
+  `lockedprops` (autocentre and gain only while unacquired), `big`
+  (8 axes and 128 buttons, every object `c_dfDIJoystick2` carries: a
+  direct-drive base such as a Logitech RS50; the virtual wheel still
+  shows 4 axes and 32 buttons).
   `examples/dinput8.rs` is a `dinput8.dll` stand-in in Xidi's place: the
   layer chains in front of it.
 
