@@ -12,6 +12,7 @@ mod di8;
 mod effect;
 mod fake;
 mod hook;
+mod pedals;
 mod real;
 mod rig;
 

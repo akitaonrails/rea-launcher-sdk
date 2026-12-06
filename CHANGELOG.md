@@ -9,6 +9,17 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+### Added
+
+- `rea_dinput.dll` exports `rea_dinput_pedals(out: *mut u16) -> i32`
+  (`rea_dinput::PEDALS_EXPORT`) for a game that doesn't read DirectInput 8
+  itself: its own hook library loads the DLL and gets throttle and brake
+  (0..=65535) from the player's wheel and pedals, through the same plan,
+  calibration and `rea_wheel.ini` settings as the virtual wheel, held
+  shared in the background. First user: Colin McRae Rally (1998), which
+  steers through WinMM and had XInput-only pedals
+  (rea-colin-mcrae#11). Opt-in: nothing calls it unless a launcher does.
+
 ## [0.12.10] - 2026-12-04
 
 ### Added
