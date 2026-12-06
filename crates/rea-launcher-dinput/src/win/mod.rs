@@ -119,7 +119,7 @@ fn config() -> &'static Config {
     })
 }
 
-/// The shared `wheel.ini` (`HubPaths::shared_wheel_file`: the hubs' and
+/// The shared `wheel.ini` (`HubPaths::shared_wheel_files`: the hubs' and
 /// rea-rad-mobile's wizard calibration, numbered the way SDL numbers the
 /// axes), read once; the layer uses it for a wheel its own file has no
 /// calibration for ([`crate::devices::Merge::with_shared`]).
@@ -127,20 +127,30 @@ fn shared() -> Option<&'static rea_launcher::wheel::dinput::Profile> {
     static SHARED: OnceLock<Option<rea_launcher::wheel::dinput::Profile>> = OnceLock::new();
     SHARED
         .get_or_init(|| {
-            let path = rea_launcher::hub::HubPaths::shared_wheel_file();
-            let profile = std::fs::read(&path)
-                .ok()
-                .map(rea_launcher::cfg::decode)
-                .and_then(|t| rea_launcher::wheel::dinput::Profile::from_cfg(&t));
-            log_line(&format!(
-                "shared calibration {}: {}",
-                path.display(),
-                match &profile {
-                    Some(p) => format!("{:04x}:{:04x}", p.wheel.vid, p.wheel.pid),
-                    None => "none".into(),
-                }
-            ));
-            profile
+            // under Wine also the Linux hubs' file, through Z:
+            let files = rea_launcher::hub::HubPaths::shared_wheel_files();
+            let found = files.iter().find_map(|path| {
+                let text = std::fs::read(path).ok().map(rea_launcher::cfg::decode)?;
+                Some((path, rea_launcher::wheel::dinput::Profile::from_cfg(&text)))
+            });
+            log_line(&match &found {
+                Some((path, Some(p))) => format!(
+                    "shared calibration {}: {:04x}:{:04x}",
+                    path.display(),
+                    p.wheel.vid,
+                    p.wheel.pid
+                ),
+                Some((path, None)) => format!("shared calibration {}: unreadable", path.display()),
+                None => format!(
+                    "shared calibration: none in {}",
+                    files
+                        .iter()
+                        .map(|f| f.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            });
+            found.and_then(|(_, p)| p)
         })
         .as_ref()
 }

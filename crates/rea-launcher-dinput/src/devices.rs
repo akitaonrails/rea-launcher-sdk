@@ -106,6 +106,9 @@ pub struct Merge {
     devices: Vec<Device>,
     profile: Option<Profile>,
     since: Option<Instant>,
+    /// Where the wheel's pedals, then the pedal device's, rest, for a
+    /// guess ([`rig::RestWatch`]).
+    watch: [rig::RestWatch; 2],
 }
 
 impl Merge {
@@ -122,6 +125,7 @@ impl Merge {
             devices: [wheel].into_iter().chain(pedals).collect(),
             profile: None,
             since: None,
+            watch: Default::default(),
         }
     }
 
@@ -144,12 +148,15 @@ impl Merge {
             .or_else(|| self.shared.as_ref().filter(for_this))
     }
 
-    /// The calibration ([`rig::profile`]), its resting readings taken
-    /// from the readings during the [`GUESS_WINDOW`] after the first. A
-    /// guess that found no pedals keeps following the readings after the
-    /// window: DirectInput reads all zeros until the device's first report,
-    /// and a wheel standing still may send none for a while
-    /// (rea-launcher-sdk#5).
+    /// The calibration ([`rig::profile`]). With one for this wheel's
+    /// model ([`Merge::calibration`]) it follows the readings during the
+    /// [`GUESS_WINDOW`] after the first (separate pedals), then holds.
+    /// Without, the pedals are guessed from where they rest, a rest being
+    /// taken only once it has held for [`rig::REST_HOLD`]
+    /// ([`rig::RestWatch`]): DirectInput reads all zeros until the
+    /// device's first report, which a wheel standing still may send late
+    /// (rea-launcher-sdk#5), and that report may come from a pedal being
+    /// pressed. Until then the pedals read released.
     pub fn profile(
         &mut self,
         now: Instant,
@@ -158,19 +165,41 @@ impl Merge {
     ) -> &Profile {
         let since = *self.since.get_or_insert(now);
         let calibrated = self.calibration().cloned();
-        let pedalless = |p: &Profile| p.gas.is_none() && p.brake.is_none();
-        if now.duration_since(since) < GUESS_WINDOW
-            || (calibrated.is_none() && self.profile.as_ref().is_some_and(pedalless))
-        {
+        let (rests, fresh) = if calibrated.is_some() {
+            if now.duration_since(since) < GUESS_WINDOW {
+                self.profile = None;
+            }
+            ([Some(wheel.clone()), pedals.cloned()], false)
+        } else {
+            let mut fresh = self.watch[0].see(now, wheel, true);
+            if let Some(state) = pedals {
+                fresh |= self.watch[1].see(now, state, false);
+            }
+            let rest = |w: &rig::RestWatch, axes: usize| {
+                Some(w.rest().cloned().unwrap_or(DeviceState {
+                    axes: vec![0; axes],
+                    buttons: Vec::new(),
+                }))
+            };
+            let pedal_axes = pedals.map_or(0, |p| p.axes.len());
+            (
+                [
+                    rest(&self.watch[0], wheel.axes.len()),
+                    rest(&self.watch[1], pedal_axes),
+                ],
+                fresh,
+            )
+        };
+        if fresh {
             self.profile = None;
         }
         let devices = &mut self.devices;
         self.profile.get_or_insert_with(|| {
-            devices[0].initial = wheel.clone();
-            devices[0].state = wheel.clone();
-            if let (Some(device), Some(state)) = (devices.get_mut(1), pedals) {
-                device.initial = state.clone();
-                device.state = state.clone();
+            for (device, rest) in devices.iter_mut().zip(rests) {
+                if let Some(rest) = rest {
+                    device.initial = rest.clone();
+                    device.state = rest;
+                }
             }
             let rig = Rig {
                 wheel: 0,
@@ -314,9 +343,14 @@ mod tests {
         *START.get_or_init(Instant::now)
     }
 
-    /// Past the guessing window.
+    /// Once a rest seen at [`start`] has held ([`rig::REST_HOLD`]).
+    fn held() -> Instant {
+        start() + rig::REST_HOLD
+    }
+
+    /// Past the guessing window and the hold.
     fn later() -> Instant {
-        start() + 2 * GUESS_WINDOW
+        held() + GUESS_WINDOW
     }
 
     /// The wheel (no pedals on it) and separate pedals resting high, read
@@ -328,7 +362,9 @@ mod tests {
         setup.linearity = linearity;
         let mut m = Merge::new(setup, None, csl(), Some(pedals()));
         let rest = state(&[32_767, 32_767], &[]);
-        m.reading(start(), Some((&state(&[0, 0, 0], &[]), 0)), Some(&rest));
+        let wheel = state(&[0, 0, 0], &[]);
+        m.reading(start(), Some((&wheel, 0)), Some(&rest));
+        m.reading(held(), Some((&wheel, 0)), Some(&rest));
         m
     }
 
@@ -381,16 +417,18 @@ mod tests {
     }
 
     #[test]
-    fn a_guess_follows_the_first_second_then_holds() {
+    fn a_guess_takes_a_rest_that_held_then_keeps_it() {
         let mut m = Merge::new(Setup::default(), None, csl(), Some(pedals()));
         let wheel = state(&[0, 0, 0], &[]);
         let zeros = state(&[0, 0], &[]);
         let rest = state(&[32_767, 32_767], &[]);
-        // A first reading of all zeros finds no pedals there; the next does.
+        // A first reading of all zeros finds no pedals; the next shows
+        // them, taken once they have rested so for REST_HOLD.
         assert_eq!(m.profile(start(), &wheel, Some(&zeros)).gas, None);
-        let found = m.profile(start(), &wheel, Some(&rest)).clone();
+        assert_eq!(m.profile(start(), &wheel, Some(&rest)).gas, None);
+        let found = m.profile(held(), &wheel, Some(&rest)).clone();
         assert_eq!(found.gas.map(|(_, p)| p.axis), Some(0));
-        // Past the window a pressed pedal changes nothing.
+        // From then on a pressed pedal changes nothing.
         let pressed = state(&[-32_768, 32_767], &[]);
         assert_eq!(m.profile(later(), &wheel, Some(&pressed)), &found);
         // A saved calibration for this wheel and these pedals is kept.
@@ -410,20 +448,54 @@ mod tests {
         let zeros = state(&[0; 8], &[]);
         assert_eq!(m.reading(start(), Some((&zeros, 0)), None).axes[2], -1.0);
         assert_eq!(m.profile(later(), &zeros, None).gas, None);
-        // the first report, the pedals at rest: found though the window passed
+        // the first report, the pedals at rest: found though the window
+        // passed, once they have rested so for REST_HOLD
         let rest = state(&[0, 32_767, 0, 0, 32_767, 0, 0, 0], &[]);
-        let r = m.reading(later(), Some((&rest, 0)), None);
+        let t = later();
+        let r = m.reading(t, Some((&rest, 0)), None);
         assert_eq!(r.axes[1..], [0.0, -1.0, -1.0], "released, not floored");
-        let p = m.profile(later(), &rest, None).clone();
+        let r = m.reading(t + rig::REST_HOLD, Some((&rest, 0)), None);
+        assert_eq!(r.axes[1..], [0.0, -1.0, -1.0], "released, not floored");
+        let p = m.profile(t + rig::REST_HOLD, &rest, None).clone();
         assert_eq!(p.gas.map(|(_, a)| a.axis), Some(1));
         assert_eq!(p.brake.map(|(_, a)| a.axis), Some(4));
         // throttle floored, brake half way
         let pressed = state(&[0, -32_768, 0, 0, 0, 0, 0, 0], &[]);
-        let r = m.reading(later() + GUESS_WINDOW, Some((&pressed, 0)), None);
+        let r = m.reading(t + 2 * rig::REST_HOLD, Some((&pressed, 0)), None);
         assert_eq!(r.axes[2], 1.0);
         assert!((r.axes[3] - (-0.02)).abs() < 0.05, "{:?}", r.axes);
         // and from then on it holds
-        assert_eq!(m.profile(later() + GUESS_WINDOW, &pressed, None), &p);
+        assert_eq!(m.profile(t + 3 * rig::REST_HOLD, &pressed, None), &p);
+    }
+
+    /// The review of rea-launcher-sdk#5's fix: the CSL DD's first report
+    /// comes from the brake being pressed to the floor. Taken as its rest,
+    /// the brake would read backwards for the whole race; instead nothing
+    /// is taken until the pedals have rested for REST_HOLD.
+    #[test]
+    fn a_pedal_pressed_at_the_first_report_is_not_taken_as_its_rest() {
+        let mut m = Merge::new(Setup::default(), None, csl(), None);
+        let zeros = state(&[0; 8], &[]);
+        m.reading(start(), Some((&zeros, 0)), None);
+        let braking = state(&[0, 32_767, 0, 0, -32_768, 0, 0, 0], &[]);
+        let resting = state(&[0, 32_767, 0, 0, 32_767, 0, 0, 0], &[]);
+        let t = later();
+        m.reading(t, Some((&braking, 0)), None);
+        // let go before the hold: the wait starts again from the release
+        let let_go = t + rig::REST_HOLD - GUESS_WINDOW;
+        m.reading(let_go, Some((&resting, 0)), None);
+        let p = m.profile(let_go + rig::REST_HOLD, &resting, None).clone();
+        assert_eq!(p.brake.map(|(_, a)| (a.axis, a.rest)), Some((4, 32_767)));
+        // so braking reads as braking
+        let r = m.reading(let_go + 2 * rig::REST_HOLD, Some((&braking, 0)), None);
+        assert_eq!(r.axes[3], 1.0);
+        // a combined pedal on one centred axis, floored at the first
+        // report, is no rest either
+        let mut m = Merge::new(Setup::default(), None, csl(), None);
+        let floored = state(&[0, -32_768, 0, 0, 0, 0, 0, 0], &[]);
+        m.reading(start(), Some((&floored, 0)), None);
+        m.reading(start() + GUESS_WINDOW, Some((&zeros, 0)), None);
+        assert_eq!(m.profile(later() + rig::REST_HOLD, &zeros, None).gas, None);
     }
 
     /// The same wheel with the shared `wheel.ini`'s calibration: the

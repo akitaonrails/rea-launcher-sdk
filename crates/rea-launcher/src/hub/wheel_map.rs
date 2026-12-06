@@ -68,6 +68,30 @@ pub struct EmuWheel {
 }
 
 impl EmuWheel {
+    /// The wheel's buttons for the paddles, Start and the coin, in that
+    /// order of priority, a button already taken by an earlier one left
+    /// out (`None`): one button never does two things.
+    pub fn bound(&self) -> [Option<usize>; 4] {
+        let mut out = [self.gear_up, self.gear_down, self.start, self.coin];
+        for i in 1..out.len() {
+            if out[..i].contains(&out[i]) {
+                out[i] = None;
+            }
+        }
+        out
+    }
+
+    /// The first of the face buttons `order` (indices into
+    /// [`EmuWheel::face`]) that [`EmuWheel::bound`] hasn't taken, for a
+    /// game's own extra control (OutRun's view, Crazy Taxi's jump).
+    pub fn spare(&self, order: [usize; 4]) -> Option<usize> {
+        let bound = self.bound();
+        order
+            .into_iter()
+            .filter_map(|i| self.face[i])
+            .find(|b| !bound.contains(&Some(*b)))
+    }
+
     /// How xemu's fork names the device in `[input.bindings]`: its GUID
     /// and, when known, its path (`guid#path`), the identity that tells
     /// two HID collections of one wheel apart (a Fanatec CSL DD lists up to
@@ -240,11 +264,12 @@ pub fn flycast_mapping(w: &EmuWheel, shift: FlycastShift) -> String {
             }
         }
     }
+    let [gear_up, gear_down, start, coin] = w.bound();
     let digital: Vec<String> = [
-        (w.gear_up, shift.up),
-        (w.gear_down, shift.down),
-        (w.start, "btn_start"),
-        (w.coin, "btn_d"),
+        (gear_up, shift.up),
+        (gear_down, shift.down),
+        (start, "btn_start"),
+        (coin, "btn_d"),
     ]
     .into_iter()
     .filter_map(|(b, key)| b.map(|b| format!("{b}:{key}")))
@@ -320,9 +345,6 @@ pub enum ChihiroGame {
 pub fn chihiro_jvs(w: Option<&EmuWheel>, game: ChihiroGame) -> String {
     use chihiro::*;
     let button = |b: Option<usize>, pad: usize| b.map_or(pad_button(pad), joy_button);
-    let wheel_or = |f: &dyn Fn(&EmuWheel) -> Option<usize>, pad: usize| {
-        w.and_then(f).map_or(pad_button(pad), joy_button)
-    };
     let pedal = |p: Option<PedalAxis>, pad_axis_n: usize| match p {
         Some(p) => match span(p) {
             PedalSpan::Half { positive } => joy_half_axis(p.axis, positive),
@@ -337,10 +359,13 @@ pub fn chihiro_jvs(w: Option<&EmuWheel>, game: ChihiroGame) -> String {
         ),
         None => (pad_axis(0, false), pad_axis(0, true)),
     };
-    let start = wheel_or(&|w| w.start, 6);
-    let coin = wheel_or(&|w| w.coin, 4);
-    let gear_up = wheel_or(&|w| w.gear_up, 10);
-    let gear_down = wheel_or(&|w| w.gear_down, 9);
+    // one button never does two things: a later control whose button an
+    // earlier one took keeps the gamepad's code
+    let bound = w.map(EmuWheel::bound).unwrap_or_default();
+    let start = button(bound[2], 6);
+    let coin = button(bound[3], 4);
+    let gear_up = button(bound[0], 10);
+    let gear_down = button(bound[1], 9);
     let mut out = format!(
         "[chihiro.jvs]\nstart = {start}\ncoin = {coin}\n\
          steer_left = {steer_left}\nsteer_right = {steer_right}\n\
@@ -351,11 +376,13 @@ pub fn chihiro_jvs(w: Option<&EmuWheel>, game: ChihiroGame) -> String {
     );
     match game {
         ChihiroGame::OutRun2 => {
-            let view = button(w.and_then(|w| w.face[3]), 3);
+            // Y, else another face button the paddles, Start and the
+            // coin don't use
+            let view = button(w.and_then(|w| w.spare([3, 2, 1, 0])), 3);
             let _ = write!(out, "[chihiro.jvs.or2]\nview_change = {view}\n");
         }
         ChihiroGame::CrazyTaxi => {
-            let jump = button(w.and_then(|w| w.face[0]), 0);
+            let jump = button(w.and_then(|w| w.spare([0, 1, 2, 3])), 0);
             let _ = write!(
                 out,
                 "[chihiro.jvs.ctx]\ndrive_gear = {gear_up}\nreverse = {gear_down}\njump = {jump}\n"
@@ -497,12 +524,14 @@ mod tests {
             or2,
             "[chihiro.jvs]\nstart = 4010\ncoin = 4009\nsteer_left = 5001\nsteer_right = 5002\n\
              gas = 6003\nbrake = 6009\ngear_up = 4001\ngear_down = 4002\n\
-             [chihiro.jvs.or2]\nview_change = 4002\n"
+             [chihiro.jvs.or2]\nview_change = 4003\n",
+            "the view on X: Y (button 1) is the left paddle"
         );
         let ctx = chihiro_jvs(Some(&csl()), ChihiroGame::CrazyTaxi);
         assert!(!ctx.contains("or2"), "{ctx}");
         assert!(
-            ctx.ends_with("[chihiro.jvs.ctx]\ndrive_gear = 4001\nreverse = 4002\njump = 4001\n")
+            ctx.ends_with("[chihiro.jvs.ctx]\ndrive_gear = 4001\nreverse = 4002\njump = 4004\n"),
+            "jump on B (button 3): A (button 0) is the right paddle\n{ctx}"
         );
         // no wheel: the SDL gamepad, as before
         let pad = chihiro_jvs(None, ChihiroGame::OutRun2);
@@ -526,5 +555,69 @@ mod tests {
             csl().xemu_identity(),
             format!("{}#{}", csl().guid, csl().path)
         );
+    }
+
+    /// One button never does two things, for every known wheel's paddles
+    /// (and the generic and unknown ones) with every button table, in
+    /// every Chihiro game and in Flycast. Crazy Taxi's `drive_gear` and
+    /// `reverse` are the shift's own controls under its names, so they
+    /// share the paddles by design.
+    #[test]
+    fn no_button_does_two_things_on_any_wheel() {
+        use crate::wheel::known::{self, WheelButtons};
+        let mut paddles: Vec<Option<(u8, u8)>> = known::KNOWN.iter().map(|k| k.paddles).collect();
+        paddles.extend([Some(known::GENERIC_PADDLES), None]);
+        let tables = [
+            WheelButtons::GENERIC,
+            WheelButtons::FANATEC,
+            WheelButtons::LOGITECH,
+        ];
+        let codes = |text: &str, keys: &[&str]| -> Vec<String> {
+            text.lines()
+                .filter_map(|l| l.split_once(" = "))
+                .filter(|(k, _)| keys.contains(k))
+                .map(|(_, v)| v.to_string())
+                .collect()
+        };
+        for b in tables {
+            for p in &paddles {
+                let w = EmuWheel {
+                    start: Some(usize::from(b.start)),
+                    coin: Some(usize::from(b.back)),
+                    gear_up: p.map(|p| usize::from(p.0)),
+                    gear_down: p.map(|p| usize::from(p.1)),
+                    face: [b.a, b.b, b.x, b.y].map(|n| Some(usize::from(n))),
+                    ..csl()
+                };
+                for (game, extra) in [
+                    (ChihiroGame::OutRun2, "view_change"),
+                    (ChihiroGame::CrazyTaxi, "jump"),
+                    (ChihiroGame::Other, "none"),
+                ] {
+                    let jvs = chihiro_jvs(Some(&w), game);
+                    let mut c = codes(&jvs, &["start", "coin", "gear_up", "gear_down", extra]);
+                    let n = c.len();
+                    c.sort();
+                    c.dedup();
+                    assert_eq!(c.len(), n, "{b:?} {p:?} {game:?}\n{jvs}");
+                }
+                let map = flycast_mapping(&w, FlycastShift::F355);
+                let digital = map
+                    .split("[digital]")
+                    .nth(1)
+                    .unwrap()
+                    .split("\n\n")
+                    .next()
+                    .unwrap();
+                let mut buttons: Vec<_> = digital
+                    .lines()
+                    .filter_map(|l| l.split_once(" = ")?.1.split_once(':').map(|(b, _)| b))
+                    .collect();
+                let n = buttons.len();
+                buttons.sort();
+                buttons.dedup();
+                assert_eq!(buttons.len(), n, "{b:?} {p:?}\n{map}");
+            }
+        }
     }
 }

@@ -17,6 +17,9 @@ printf '#!/bin/sh\necho "wineserver $* $WINEPREFIX" >> "$T/calls"\n' > "$T/bin/w
 chmod +x "$T/bin/wine" "$T/bin/wineserver"
 PATH=$T/bin:$PATH
 
+echo "# the Linux data folder reaches Windows programs (rea-launcher-sdk#5)"
+check "exported for Wine" "$(sh -c 'echo "$REA_HOST_DATA_HOME"')" "${XDG_DATA_HOME:-$T/.local/share}"
+
 echo "# crash dialog (CMR3)"
 rea_wine_no_crash_dialog
 rea_wine_no_crash_dialog

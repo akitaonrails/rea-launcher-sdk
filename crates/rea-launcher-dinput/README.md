@@ -275,16 +275,24 @@ need the hardware pass (phase 3 of the wheel plan).
 
 ## Calibration
 
-The wheel is read with, in order: the calibration in `rea_wheel.ini`
-when it is for the wheel's model; else the shared `wheel.ini`
-(`HubPaths::shared_wheel_file`, written by the hubs and rea-rad-mobile's
-wizard), renumbered from SDL's axis numbers (only the axes the device
-has, in `DIJOYSTATE2` order) to the layer's eight slots with
-`wheel::dinput::from_sdl_numbering`, which axes the device has being
-asked of DirectInput (`GetObjectInfo` by offset); else a guess from
-where the axes rest. A guess that found no pedals keeps following the
-readings: DirectInput reads all zeros until the device's first report
-(rea-launcher-sdk#5). `rea_wheel.log` names the source.
+The wheel is read with, in order:
+
+1. the calibration in `rea_wheel.ini`, when it is for the wheel's model;
+2. else the shared `wheel.ini` (`HubPaths::shared_wheel_files`, written by
+   the hubs and rea-rad-mobile's wizard). Under Wine on Linux that is the
+   Linux file, `~/.local/share/rea/wheel.ini`, reached through `Z:` from
+   `REA_HOST_DATA_HOME` (exported by `shell/rea-play.sh`; Wine drops
+   `HOME`). It numbers the axes the way SDL does (only the axes the device
+   has, in `DIJOYSTATE2` order), so it is renumbered to the layer's eight
+   slots with `wheel::dinput::from_sdl_numbering`, asking DirectInput which
+   axes the device has (`GetObjectInfo` by offset);
+3. else a guess from where the pedals rest, taken once that rest has held
+   for 2 s (`wheel::rig::RestWatch`): DirectInput reads all zeros until the
+   device's first report (rea-launcher-sdk#5), and that report may come
+   from a pedal being pressed. Until then the pedals read released.
+
+`rea_wheel.log` names the source. A launcher never copies the shared file
+into `rea_wheel.ini`: it would win there without being renumbered.
 
 ## Limits
 

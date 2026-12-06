@@ -27,6 +27,8 @@
 //! assert_eq!((controls.steer, controls.accel), (0.0, 0.0));
 //! ```
 
+use std::time::{Duration, Instant};
+
 use super::dinput::{Mode, NoButtons, Profile, Setup};
 use super::wizard::Captures;
 use super::{
@@ -187,7 +189,7 @@ pub fn profile(saved: Option<&Profile>, devices: &[Device], rig: Rig) -> Profile
     let same_model = |id: &DeviceId| (id.vid, id.pid) == (wheel.id.vid, wheel.id.pid);
     let mut profile = match saved {
         Some(p) if same_model(&p.wheel) => p.clone(),
-        _ => Profile::guess(wheel.id.clone(), resting(wheel), None),
+        _ => Profile::guess(wheel.id.clone(), &wheel.initial, None),
     };
     if let Some(pedals) = rig.pedals.map(|i| &devices[i])
         && profile
@@ -197,38 +199,70 @@ pub fn profile(saved: Option<&Profile>, devices: &[Device], rig: Rig) -> Profile
     {
         profile.forget_aux();
         profile.aux = Some(pedals.id.clone());
-        let (gas, brake) = resting_pedals(resting_any(pedals));
+        let (gas, brake) = resting_pedals(&pedals.initial);
         profile.gas = gas.map(|p| (Source::Aux, p)).or(profile.gas);
         profile.brake = brake.map(|p| (Source::Aux, p)).or(profile.brake);
     }
     profile
 }
 
-/// The wheel's reading to guess its pedals from: the first one, unless it
-/// shows no pedal resting at an end of its axis and the latest does.
-/// DirectInput's first reading after a device is acquired can be all
-/// zeros until the device sends its first report, and some wheels send
-/// one only when something moves (rea-launcher-sdk#5: a CSL DD's pedals
-/// were never found, so they read as released for the whole race).
-fn resting(wheel: &Device) -> &DeviceState {
-    let found = |s: &DeviceState| {
-        let (gas, brake) = super::guess_pedals(s);
-        gas.is_some() || brake.is_some()
-    };
-    if !found(&wheel.initial) && found(&wheel.state) {
-        &wheel.state
-    } else {
-        &wheel.initial
-    }
+/// How long the pedals' guessed resting positions must hold before
+/// [`RestWatch`] takes them: a pedal pressed to the end of its travel reads
+/// like one resting there, so a reading where the player happens to be
+/// pressing one must not become its rest.
+pub const REST_HOLD: Duration = Duration::from_secs(2);
+
+/// Watches one device's readings for where its pedals rest, for a guess
+/// ([`profile`] reads `initial`): a reading counts once the pedals it shows
+/// resting at an end of their axes (which axes, which end) have stayed so
+/// for [`REST_HOLD`]. Until then none is taken, and the pedals read
+/// released. A DirectInput device's first readings can be all zeros until
+/// it sends a report, which a wheel standing still may not do for a while
+/// (rea-launcher-sdk#5); a pedal held down at the first report reads as
+/// resting at that end until it is let go, which restarts the wait.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RestWatch {
+    /// The pedals of the reading being watched: axis, resting high.
+    shown: Vec<(usize, bool)>,
+    since: Option<Instant>,
+    rest: Option<DeviceState>,
 }
 
-/// [`resting`] for a pedal device, whose every axis may be a pedal.
-fn resting_any(pedals: &Device) -> &DeviceState {
-    let found = |s: &DeviceState| resting_pedals(s).0.is_some();
-    if !found(&pedals.initial) && found(&pedals.state) {
-        &pedals.state
-    } else {
-        &pedals.initial
+impl RestWatch {
+    /// Sees a reading at `now`; `wheel`: the device's axis 0 is steering,
+    /// not a pedal. True when it confirms the resting reading.
+    pub fn see(&mut self, now: Instant, state: &DeviceState, wheel: bool) -> bool {
+        if self.rest.is_some() {
+            return false;
+        }
+        let (gas, brake) = if wheel {
+            super::guess_pedals(state)
+        } else {
+            resting_pedals(state)
+        };
+        let shown: Vec<_> = [gas, brake]
+            .into_iter()
+            .flatten()
+            .map(|p| (p.axis, p.rest > 0))
+            .collect();
+        if shown.is_empty() || shown != self.shown {
+            self.since = (!shown.is_empty()).then_some(now);
+            self.shown = shown;
+            return false;
+        }
+        if self
+            .since
+            .is_some_and(|t| now.duration_since(t) >= REST_HOLD)
+        {
+            self.rest = Some(state.clone());
+            return true;
+        }
+        false
+    }
+
+    /// The confirmed resting reading.
+    pub fn rest(&self) -> Option<&DeviceState> {
+        self.rest.as_ref()
     }
 }
 
@@ -682,11 +716,11 @@ mod tests {
         assert_eq!(known::lookup(0x0eb7, 0x0020).unwrap().rotation, 1080);
     }
 
-    /// rea-launcher-sdk#5: a CSL DD whose pedals are in the base, on
-    /// DirectInput axes 1 (Y) and 4 (Ry), resting at +32767 and travelling
-    /// negative; its first reading came back all zeros.
+    /// The guess reads only the first reading: a later one may show a pedal
+    /// pressed to the end of its travel, which would read as its rest
+    /// (the in-game layer confirms a rest with [`RestWatch`]).
     #[test]
-    fn pedals_are_found_when_the_first_reading_was_all_zeros() {
+    fn a_guess_never_takes_a_pressed_pedal_from_a_later_reading() {
         let mut csl = device(
             "FANATEC CSL DD",
             0x0eb7,
@@ -695,18 +729,65 @@ mod tests {
             Kind::Wheel,
             vec![0; 8],
         );
-        csl.state.axes = vec![1_200, 32_767, 0, 0, 32_767, 0, 0, 0];
+        // the first report: accelerator at rest, brake floored
+        csl.state.axes = vec![0, 32_767, 0, 0, -32_768, 0, 0, 0];
         let devices = [csl];
         let rig = pick(&devices, &Setup::default(), None).unwrap();
         let p = profile(None, &devices, rig);
-        assert_eq!(p.gas.map(|(_, a)| (a.axis, a.rest)), Some((1, 32_767)));
+        assert_eq!((p.gas, p.brake), (None, None));
+    }
+
+    fn csl_state(axes: [i16; 8]) -> DeviceState {
+        DeviceState {
+            axes: axes.to_vec(),
+            buttons: vec![false; 8],
+        }
+    }
+
+    /// rea-launcher-sdk#5 and its review: a CSL DD's pedals rest at +32767
+    /// on axes 1 and 4. All zeros first; then a first report with the
+    /// brake floored, which must not become its rest; once let go, the
+    /// real rest is taken after it has held for REST_HOLD.
+    #[test]
+    fn a_rest_is_taken_only_once_it_has_held() {
+        let t = Instant::now();
+        let s = |ms: u64| t + Duration::from_millis(ms);
+        let mut w = RestWatch::default();
+        let zeros = csl_state([0; 8]);
+        let braking = csl_state([0, 32_767, 0, 0, -32_768, 0, 0, 0]);
+        let resting = csl_state([0, 32_767, 0, 0, 32_767, 0, 0, 0]);
+        assert!(!w.see(s(0), &zeros, true));
+        assert!(!w.see(s(5_000), &braking, true));
+        assert!(!w.see(s(6_500), &braking, true), "held 1.5 s only");
+        assert!(
+            !w.see(s(6_600), &resting, true),
+            "let go: the wait starts again"
+        );
+        assert!(!w.see(s(8_000), &resting, true));
+        assert!(w.see(s(8_600), &resting, true));
+        assert_eq!(w.rest(), Some(&resting));
+        // taken: a pressed pedal changes nothing afterwards
+        assert!(!w.see(s(20_000), &braking, true));
+        assert_eq!(w.rest(), Some(&resting));
+        let p = Profile::guess(
+            DeviceId {
+                name: "csl".into(),
+                vid: 0x0eb7,
+                pid: 0x0020,
+                guid: "{csl}".into(),
+            },
+            w.rest().unwrap(),
+            None,
+        );
         assert_eq!(p.brake.map(|(_, a)| (a.axis, a.rest)), Some((4, 32_767)));
-        let mut pressed = devices[0].state.clone();
-        pressed.axes[1] = -32_768;
-        pressed.axes[4] = 0;
-        let c = virtual_controls(&Setup::default(), &p, &pressed, None);
-        assert_eq!(c.accel, 1.0);
-        assert!((c.brake - 0.49).abs() < 0.02, "{}", c.brake);
+        // a combined pedal (one centred axis) pressed fully at the first
+        // report is no rest either: back at the centre it shows no pedal
+        let mut w = RestWatch::default();
+        let floored = csl_state([0, -32_768, 0, 0, 0, 0, 0, 0]);
+        assert!(!w.see(s(0), &floored, true));
+        assert!(!w.see(s(1_000), &csl_state([0; 8]), true));
+        assert!(!w.see(s(10_000), &csl_state([0; 8]), true));
+        assert_eq!(w.rest(), None);
     }
 
     #[test]
