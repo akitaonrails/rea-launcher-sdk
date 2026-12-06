@@ -9,6 +9,8 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-06
+
 ### Migration
 
 - **`rea_launcher_native::feeder::WheelInfo` has a new field, `path`**
@@ -1879,6 +1881,7 @@ and OutRun 2006, each piece the reviewed best version across them
   `upstream-watch.yml`; `scripts/sdk-sync` to vendor and drift-check the
   shell and packaging files; `templates/deny.toml`.
 
+[0.13.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.12.10...v0.13.0
 [0.11.2]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.10.0...v0.11.0
