@@ -840,12 +840,13 @@ impl<B: HubBackend> HubApp<B> {
         for c in clicks {
             self.click(c, &ctx);
         }
-        // the menu's pace (pads polled every frame); while a game runs the
-        // hub only waits for its session (`poll_running`: every 100 ms), so
-        // it doesn't draw full screen 60 times a second behind the game
-        if self.running.is_none() {
-            ctx.request_repaint_after(Duration::from_millis(16));
-        }
+        // every frame schedules the next: the menu's pace (pads polled every
+        // frame), or while a game runs 100 ms, enough to follow its session,
+        // so the hub doesn't draw full screen 60 times a second behind the
+        // game. Also the frame that started it (from the pad: no window
+        // event wakes the hub) after `poll_running` had nothing to poll.
+        let pace = if self.running.is_some() { 100 } else { 16 };
+        ctx.request_repaint_after(Duration::from_millis(pace));
     }
 
     fn type_text(&mut self, ctx: &egui::Context) {

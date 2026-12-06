@@ -33,6 +33,8 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   second behind a running game, sharing a laptop's CPU power and integrated
   GPU with it for the whole session
   (`hub::tests::a_running_game_leaves_the_hub_drawing_ten_frames_a_second`;
+  every frame still schedules the next, the one that starts a game from the
+  pad included: `starting_a_game_from_the_pad_schedules_the_next_frame`;
   rea-teknoparrot-nintendo-series#8, rea-teknoparrot-initial-d-series#33).
 
 ## [0.12.10] - 2026-12-04
