@@ -98,6 +98,10 @@ pub const GUESS_WINDOW: Duration = Duration::from_secs(1);
 pub struct Merge {
     pub setup: Setup,
     saved: Option<Profile>,
+    /// The shared `wheel.ini`'s calibration, renumbered for this layer
+    /// ([`rea_launcher::wheel::dinput::from_sdl_numbering`]): used when
+    /// `saved` is not for this wheel's model.
+    shared: Option<Profile>,
     /// The wheel, then the pedal device if there is one.
     devices: Vec<Device>,
     profile: Option<Profile>,
@@ -114,14 +118,38 @@ impl Merge {
         Merge {
             setup,
             saved,
+            shared: None,
             devices: [wheel].into_iter().chain(pedals).collect(),
             profile: None,
             since: None,
         }
     }
 
+    /// The shared calibration ([`Merge::shared`]) to fall back on when the
+    /// layer's own file has none for this wheel's model.
+    pub fn with_shared(mut self, shared: Option<Profile>) -> Merge {
+        self.shared = shared;
+        self
+    }
+
+    /// The calibration the wheel is read with: the layer's own when it is
+    /// for this wheel's model, else the shared one when it is, else
+    /// `None` (then [`rig::profile`] guesses).
+    pub fn calibration(&self) -> Option<&Profile> {
+        let model = (self.devices[0].id.vid, self.devices[0].id.pid);
+        let for_this = |p: &&Profile| (p.wheel.vid, p.wheel.pid) == model;
+        self.saved
+            .as_ref()
+            .filter(for_this)
+            .or_else(|| self.shared.as_ref().filter(for_this))
+    }
+
     /// The calibration ([`rig::profile`]), its resting readings taken
-    /// from the readings during the [`GUESS_WINDOW`] after the first.
+    /// from the readings during the [`GUESS_WINDOW`] after the first. A
+    /// guess that found no pedals keeps following the readings after the
+    /// window: DirectInput reads all zeros until the device's first report,
+    /// and a wheel standing still may send none for a while
+    /// (rea-launcher-sdk#5).
     pub fn profile(
         &mut self,
         now: Instant,
@@ -129,20 +157,26 @@ impl Merge {
         pedals: Option<&DeviceState>,
     ) -> &Profile {
         let since = *self.since.get_or_insert(now);
-        if now.duration_since(since) < GUESS_WINDOW {
+        let calibrated = self.calibration().cloned();
+        let pedalless = |p: &Profile| p.gas.is_none() && p.brake.is_none();
+        if now.duration_since(since) < GUESS_WINDOW
+            || (calibrated.is_none() && self.profile.as_ref().is_some_and(pedalless))
+        {
             self.profile = None;
         }
-        let (devices, saved) = (&mut self.devices, &self.saved);
+        let devices = &mut self.devices;
         self.profile.get_or_insert_with(|| {
             devices[0].initial = wheel.clone();
+            devices[0].state = wheel.clone();
             if let (Some(device), Some(state)) = (devices.get_mut(1), pedals) {
                 device.initial = state.clone();
+                device.state = state.clone();
             }
             let rig = Rig {
                 wheel: 0,
                 pedals: (devices.len() > 1).then_some(1),
             };
-            rig::profile(saved.as_ref(), devices, rig)
+            rig::profile(calibrated.as_ref(), devices, rig)
         })
     }
 
@@ -364,6 +398,61 @@ mod tests {
         saved.rotation = 540;
         let mut m = Merge::new(Setup::default(), Some(saved.clone()), csl(), Some(pedals()));
         assert_eq!(m.profile(start(), &wheel, Some(&zeros)), &saved);
+    }
+
+    /// rea-launcher-sdk#5: a Fanatec CSL DD with the pedals in its base,
+    /// on DirectInput Y (1) and Ry (4), resting at +32767 and pressed
+    /// towards -32768; DirectInput read all zeros for longer than the
+    /// guessing window (the wheel sent no report while it stood still).
+    #[test]
+    fn on_base_pedals_resting_high_are_found_after_a_late_first_report() {
+        let mut m = Merge::new(Setup::default(), None, csl(), None);
+        let zeros = state(&[0; 8], &[]);
+        assert_eq!(m.reading(start(), Some((&zeros, 0)), None).axes[2], -1.0);
+        assert_eq!(m.profile(later(), &zeros, None).gas, None);
+        // the first report, the pedals at rest: found though the window passed
+        let rest = state(&[0, 32_767, 0, 0, 32_767, 0, 0, 0], &[]);
+        let r = m.reading(later(), Some((&rest, 0)), None);
+        assert_eq!(r.axes[1..], [0.0, -1.0, -1.0], "released, not floored");
+        let p = m.profile(later(), &rest, None).clone();
+        assert_eq!(p.gas.map(|(_, a)| a.axis), Some(1));
+        assert_eq!(p.brake.map(|(_, a)| a.axis), Some(4));
+        // throttle floored, brake half way
+        let pressed = state(&[0, -32_768, 0, 0, 0, 0, 0, 0], &[]);
+        let r = m.reading(later() + GUESS_WINDOW, Some((&pressed, 0)), None);
+        assert_eq!(r.axes[2], 1.0);
+        assert!((r.axes[3] - (-0.02)).abs() < 0.05, "{:?}", r.axes);
+        // and from then on it holds
+        assert_eq!(m.profile(later() + GUESS_WINDOW, &pressed, None), &p);
+    }
+
+    /// The same wheel with the shared `wheel.ini`'s calibration: the
+    /// accelerator's travel ends at -21488, which reads as floored.
+    #[test]
+    fn the_shared_calibration_reads_partial_travel_pedals_in_full() {
+        let text = "wheel_vid=0eb7\nwheel_pid=0020\nsteer_axis=0\nrotation=1080\n\
+                    gas_axis=1\ngas_rest=32767\ngas_peak=-21488\n\
+                    brake_axis=4\nbrake_rest=32767\nbrake_peak=-32768\n";
+        let sdl = Profile::from_cfg(text).unwrap();
+        let present = [true, true, true, true, true, true, false, false];
+        let shared = rea_launcher::wheel::dinput::from_sdl_numbering(&sdl, &present);
+        let mut m = Merge::new(Setup::default(), None, csl(), None).with_shared(shared);
+        assert!(m.calibration().is_some());
+        let zeros = state(&[0; 8], &[]);
+        m.reading(start(), Some((&zeros, 0)), None);
+        let floored = state(&[0, -21_488, 0, 0, 32_767, 0, 0, 0], &[]);
+        let r = m.reading(later(), Some((&floored, 0)), None);
+        assert_eq!((r.axes[2], r.axes[3]), (1.0, -1.0));
+        // the layer's own calibration for this model wins over the shared one
+        let mut own = sdl.clone();
+        own.rotation = 540;
+        let m = Merge::new(Setup::default(), Some(own.clone()), csl(), None).with_shared(Some(sdl));
+        assert_eq!(m.calibration(), Some(&own));
+        // a shared calibration for another model is not used
+        let mut other = Profile::from_cfg(text).unwrap();
+        other.wheel.pid = 0x0004;
+        let m = Merge::new(Setup::default(), None, csl(), None).with_shared(Some(other));
+        assert_eq!(m.calibration(), None);
     }
 
     #[test]

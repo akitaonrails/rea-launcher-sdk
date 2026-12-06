@@ -175,6 +175,25 @@ pub fn lookup(vid: u16, pid: u16) -> Option<&'static KnownWheel> {
     KNOWN.iter().find(|k| k.vid == vid && k.pid == pid)
 }
 
+/// A direct-drive wheel base: the motor turns the rim itself, with far
+/// more torque and far less damping than the belt- or gear-driven
+/// wheels arcade cabinets and old PC games tuned their force feedback
+/// for, so a game's centring force at full strength can rock it from
+/// lock to lock (rea-teknoparrot-sega-series#6, a CSL DD cutting out).
+/// Launchers start such a wheel at [`crate::ffb::DIRECT_DRIVE_STRENGTH`]
+/// until the player picks a strength. Every MOZA base and PXN's own
+/// vendor ID (the VD series) are direct drive; Fanatec's CSL DD / GT DD
+/// Pro in PC and compatibility mode; Simucube 1 and 2 (`16d0` is shared
+/// with other open-hardware makers, so only their product IDs).
+pub fn direct_drive(vid: u16, pid: u16) -> bool {
+    match vid {
+        MOZA | PXN => true,
+        FANATEC => matches!(pid, 0x0020 | 0x0004),
+        SIMUCUBE => matches!(pid, 0x0d5a | 0x0d5f | 0x0d60 | 0x0d61),
+        _ => false,
+    }
+}
+
 /// A vendor that makes wheels. Only a hint: Logitech and Thrustmaster make
 /// gamepads too, so [`super::classify`] asks it last, after the known
 /// rows, SDL's wheel type and the game-controller test.
@@ -218,6 +237,17 @@ mod tests {
         assert!(!wheel_vendor(0x045e)); // Microsoft (Xbox pads)
         assert!(wheel_vendor(0x11ff)); // PXN V10 / V12
         assert!(wheel_vendor(0x36e6)); // PXN VD6
+    }
+
+    #[test]
+    fn direct_drive_bases_are_told_from_geared_wheels() {
+        assert!(direct_drive(0x0eb7, 0x0020), "CSL DD, PC mode");
+        assert!(direct_drive(0x0eb7, 0x0004), "CSL DD, compatibility mode");
+        assert!(direct_drive(0x346e, 0x0005), "MOZA R3");
+        assert!(direct_drive(0x36e6, 0x400f), "PXN VD6");
+        assert!(!direct_drive(0x0eb7, 0x0e03), "CSL Elite: belt");
+        assert!(!direct_drive(0x046d, 0xc24f), "G29: gears");
+        assert!(!direct_drive(0x16d0, 0x0001), "someone else on 16d0");
     }
 
     #[test]

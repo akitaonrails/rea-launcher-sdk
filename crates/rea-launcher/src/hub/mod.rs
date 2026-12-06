@@ -4,13 +4,15 @@
 //! does), what a tile says ([`TileState`]), `launcher.cfg` ([`HubConfig`]
 //! with the launcher's [`PathField`]s), the folders ([`HubPaths`]), the
 //! command line ([`cli`]), the player's pad layout ([`bindings`]), and
-//! small helpers for the settings rows.
+//! small helpers for the settings rows, and the calibrated wheel as the
+//! emulators a hub starts read it themselves ([`wheel_map`]).
 
 pub mod bindings;
 pub mod cli;
 mod config;
 mod dirs;
 mod model;
+pub mod wheel_map;
 
 pub use config::{
     HubConfig, LIBRARY, PathField, PathKind, expand_home, expand_home_in, typed_path,

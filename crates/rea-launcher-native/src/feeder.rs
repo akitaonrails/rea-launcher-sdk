@@ -87,6 +87,32 @@ pub struct Tuning {
     pub lock: SteeringLock,
     /// Force feedback strength (1.0 = the game's).
     pub ffb_gain: f32,
+    /// The strength used instead of `ffb_gain` when the wheel driving is a
+    /// direct-drive base ([`rea_launcher::wheel::known::direct_drive`]);
+    /// `None` plays `ffb_gain` on every wheel (the player set a strength).
+    /// The default is [`rea_launcher::ffb::DIRECT_DRIVE_STRENGTH`]: a
+    /// cabinet's forces at full strength rock a direct-drive base from
+    /// lock to lock (rea-teknoparrot-sega-series#6).
+    pub direct_drive_gain: Option<f32>,
+}
+
+impl Tuning {
+    /// No force feedback at all (a feed without a wheel to push).
+    fn silent() -> Tuning {
+        Tuning {
+            ffb_gain: 0.0,
+            direct_drive_gain: None,
+            ..Tuning::default()
+        }
+    }
+
+    /// The strength for the driving wheel `vid`:`pid`.
+    pub fn gain_for(&self, vid: u16, pid: u16) -> f32 {
+        match self.direct_drive_gain {
+            Some(g) if rea_launcher::wheel::known::direct_drive(vid, pid) => g,
+            _ => self.ffb_gain,
+        }
+    }
 }
 
 impl Default for Tuning {
@@ -95,6 +121,7 @@ impl Default for Tuning {
             deadzone: 0.0,
             lock: SteeringLock::DEFAULT,
             ffb_gain: 1.0,
+            direct_drive_gain: Some(f32::from(rea_launcher::ffb::DIRECT_DRIVE_STRENGTH) / 100.0),
         }
     }
 }
@@ -152,6 +179,9 @@ pub struct DeviceInfo {
 pub struct WheelInfo {
     pub name: String,
     pub guid: String,
+    /// The OS device path SDL reports (which of a wheel's HID collections
+    /// this is); empty when SDL can't say.
+    pub path: String,
     pub vid: u16,
     pub pid: u16,
     pub steer_axis: usize,
@@ -161,15 +191,43 @@ pub struct WheelInfo {
 }
 
 impl WheelInfo {
+    /// The wheel as an emulator that opens it itself is told about it
+    /// ([`rea_launcher::hub::wheel_map`]): its axes with their calibrated
+    /// rest and peak, Start and the coin from its buttons, the face
+    /// buttons, and `paddles` (right/up, left/down) when the hub knows
+    /// them (its `wheel.ini`'s gear buttons, else
+    /// [`rea_launcher::wheel::known`]).
+    pub fn emu(&self, paddles: Option<(usize, usize)>) -> rea_launcher::hub::wheel_map::EmuWheel {
+        let b = self.buttons;
+        let paddles = paddles.or_else(|| {
+            rea_launcher::wheel::known::lookup(self.vid, self.pid)
+                .and_then(|k| k.paddles)
+                .map(|(up, down)| (usize::from(up), usize::from(down)))
+        });
+        rea_launcher::hub::wheel_map::EmuWheel {
+            name: self.name.clone(),
+            guid: self.guid.clone(),
+            path: self.path.clone(),
+            steer_axis: self.steer_axis,
+            gas: self.gas,
+            brake: self.brake,
+            start: Some(usize::from(b.start)),
+            coin: Some(usize::from(b.back)),
+            gear_up: paddles.map(|p| p.0),
+            gear_down: paddles.map(|p| p.1),
+            face: [b.a, b.b, b.x, b.y].map(|n| Some(usize::from(n))),
+        }
+    }
+
     fn of_with_buttons<B: Control>(
-        name: &str,
-        guid: &str,
+        d: &crate::sdl::Device,
         p: &WheelProfile<B>,
         buttons: WheelButtons,
     ) -> WheelInfo {
         WheelInfo {
-            name: name.to_string(),
-            guid: guid.to_string(),
+            name: d.id.name.clone(),
+            guid: d.id.guid.clone(),
+            path: d.path.clone(),
             vid: p.wheel.vid,
             pid: p.wheel.pid,
             steer_axis: p.steer_axis,
@@ -322,18 +380,18 @@ impl Drop for InputService {
 struct Fed {
     sink: Box<dyn Write + Send>,
     wire: Box<dyn Wire>,
-    gain: f32,
+    tuning: Tuning,
     ffb: Ffb,
     last: String,
     sent: Option<Instant>,
 }
 
 impl Fed {
-    fn new(sink: Box<dyn Write + Send>, wire: Box<dyn Wire>, gain: f32) -> Fed {
+    fn new(sink: Box<dyn Write + Send>, wire: Box<dyn Wire>, tuning: Tuning) -> Fed {
         Fed {
             sink,
             wire,
-            gain,
+            tuning,
             ffb: Ffb::default(),
             last: String::new(),
             sent: None,
@@ -352,8 +410,9 @@ impl Fed {
         Ok(())
     }
 
-    fn force(&mut self, frame: &Frame) -> FfbOutput {
-        let game = self.ffb.scaled(self.gain);
+    /// The force for the driving device `vid`:`pid` ([`Tuning::gain_for`]).
+    fn force(&mut self, frame: &Frame, vid: u16, pid: u16) -> FfbOutput {
+        let game = self.ffb.scaled(self.tuning.gain_for(vid, pid));
         self.wire.force(game, frame)
     }
 }
@@ -393,7 +452,7 @@ fn run<B: Control + Send>(
                 Ok(Command::Attach { sink, wire, tuning }) => {
                     pads.stick_deadzone = stick_deadzone(tuning.deadzone);
                     wheels.lock = tuning.lock;
-                    fed = Some(Fed::new(sink, wire, tuning.ffb_gain));
+                    fed = Some(Fed::new(sink, wire, tuning));
                 }
                 Ok(Command::Output(line)) => {
                     if let Some(f) = fed.as_mut() {
@@ -506,9 +565,9 @@ fn run<B: Control + Send>(
                 })
                 .collect(),
             driver,
-            wheel: wheel.zip(profile.as_ref()).map(|(w, p)| {
-                WheelInfo::of_with_buttons(&list[w].id.name, &list[w].id.guid, p, wheel_buttons)
-            }),
+            wheel: wheel
+                .zip(profile.as_ref())
+                .map(|(w, p)| WheelInfo::of_with_buttons(&list[w], p, wheel_buttons)),
             controls,
             feeding: false,
             error: None,
@@ -530,7 +589,7 @@ fn run<B: Control + Send>(
                 fed = None;
                 devices.release_force_feedback();
             } else if let Some(d) = driver {
-                let out = f.force(&frame);
+                let out = f.force(&frame, list[d].id.vid, list[d].id.pid);
                 devices.force_feedback(d, &out);
             }
         }
@@ -589,7 +648,9 @@ fn idle_without_sdl(rx: Receiver<Command>, shared: &Mutex<Snapshot>, quit: &Atom
     let mut last = Instant::now();
     while !quit.load(Ordering::SeqCst) {
         match rx.recv_timeout(REFRESH) {
-            Ok(Command::Attach { sink, wire, .. }) => fed = Some(Fed::new(sink, wire, 0.0)),
+            Ok(Command::Attach { sink, wire, .. }) => {
+                fed = Some(Fed::new(sink, wire, Tuning::silent()))
+            }
             Ok(Command::Detach) => fed = None,
             Ok(
                 Command::Output(_)
@@ -639,9 +700,7 @@ pub fn find_wheel_with_profile(wheel_file: Option<&Path>) -> Option<WheelInfo> {
     let idx = pick_wheel_index(list, saved_cfgs.first().map(|(p, _)| &p.wheel))?;
     let d = &list[idx];
     let (profile, buttons) = resolve_wheel_profile(&d.id, &d.initial, &d.state, None, &saved_cfgs);
-    Some(WheelInfo::of_with_buttons(
-        &d.id.name, &d.id.guid, &profile, buttons,
-    ))
+    Some(WheelInfo::of_with_buttons(d, &profile, buttons))
 }
 
 fn load_saved_profile<B: Control>(path: &Path) -> Option<(WheelProfile<B>, String)> {
@@ -800,7 +859,7 @@ impl Scripted {
 impl supervise::Feed for Scripted {
     fn attach(&mut self, sink: Option<Box<dyn Write + Send>>) {
         if let (Some(sink), Some(wire)) = (sink, self.wire.take()) {
-            self.fed = Some(Fed::new(sink, wire, 0.0));
+            self.fed = Some(Fed::new(sink, wire, Tuning::silent()));
         }
     }
 
@@ -868,6 +927,56 @@ mod tests {
         let (gas, brake) = guess_pedals(chosen);
         assert_eq!(gas.map(|p| p.axis), Some(1));
         assert_eq!(brake.map(|p| p.axis), Some(4));
+    }
+
+    /// rea-teknoparrot-sega-series#6: a direct-drive base gets half the
+    /// game's force feedback unless the player set a strength.
+    #[test]
+    fn a_direct_drive_base_starts_at_half_the_games_force() {
+        let auto = Tuning::default();
+        assert_eq!(auto.gain_for(0x0eb7, 0x0020), 0.5, "CSL DD");
+        assert_eq!(auto.gain_for(0x046d, 0xc24f), 1.0, "G29");
+        let chosen = Tuning {
+            ffb_gain: 1.5,
+            direct_drive_gain: None,
+            ..Tuning::default()
+        };
+        assert_eq!(chosen.gain_for(0x0eb7, 0x0020), 1.5);
+        assert_eq!(Tuning::silent().gain_for(0x0eb7, 0x0020), 0.0);
+    }
+
+    /// A CSL DD with the pedals in the base, as the hubs hand it to an
+    /// emulator that opens it itself (rea-teknoparrot-sega-series#7, #8).
+    #[test]
+    fn a_wheel_info_becomes_the_emulators_wheel_with_its_calibration() {
+        let gas = PedalAxis {
+            axis: 1,
+            rest: 32_767,
+            peak: -21_488,
+        };
+        let info = WheelInfo {
+            name: "FANATEC Wheel".into(),
+            guid: "03001464b70e00002000000000000000".into(),
+            path: "/dev/input/event7".into(),
+            vid: 0x0eb7,
+            pid: 0x0020,
+            steer_axis: 0,
+            gas: Some(gas),
+            brake: None,
+            buttons: WheelButtons::FANATEC,
+        };
+        let w = info.emu(None);
+        assert_eq!((w.gas, w.start, w.coin), (Some(gas), Some(9), Some(8)));
+        assert_eq!(
+            (w.gear_up, w.gear_down),
+            (Some(0), Some(1)),
+            "the known paddles"
+        );
+        assert_eq!(info.emu(Some((5, 4))).gear_up, Some(5));
+        assert_eq!(
+            w.xemu_identity(),
+            format!("{}#/dev/input/event7", info.guid)
+        );
     }
 
     #[test]

@@ -273,6 +273,19 @@ background access with each vendor's driver and Wine's hidraw/SDL
 backends, and condition effects (spring, damper) on each wheel family
 need the hardware pass (phase 3 of the wheel plan).
 
+## Calibration
+
+The wheel is read with, in order: the calibration in `rea_wheel.ini`
+when it is for the wheel's model; else the shared `wheel.ini`
+(`HubPaths::shared_wheel_file`, written by the hubs and rea-rad-mobile's
+wizard), renumbered from SDL's axis numbers (only the axes the device
+has, in `DIJOYSTATE2` order) to the layer's eight slots with
+`wheel::dinput::from_sdl_numbering`, which axes the device has being
+asked of DirectInput (`GetObjectInfo` by offset); else a guess from
+where the axes rest. A guess that found no pedals keeps following the
+readings: DirectInput reads all zeros until the device's first report
+(rea-launcher-sdk#5). `rea_wheel.log` names the source.
+
 ## Limits
 
 - `IDirectInput8A` only (the CMR games): a game asking for the wide
