@@ -60,6 +60,15 @@ impl AxisProps {
     }
 }
 
+/// A pedal axis of a [`Reading`] (−1 released … +1 pressed) as
+/// `rea_dinput_pedals` gives it: 0 released ..= 65535 pressed.
+pub fn pedal_level(v: f32) -> u16 {
+    if v.is_nan() {
+        return 0;
+    }
+    ((v.clamp(-1.0, 1.0) + 1.0) / 2.0 * 65_535.0).round() as u16
+}
+
 /// The virtual wheel's controls before the game's units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reading {
@@ -187,5 +196,26 @@ mod tests {
             Reading::NEUTRAL
         );
         assert_eq!(Reading::NEUTRAL.axis(Axis::Rz), -1.0);
+    }
+
+    #[test]
+    fn pedal_levels_run_from_released_to_pressed() {
+        let rest = Reading::NEUTRAL;
+        assert_eq!(pedal_level(rest.axis(Axis::Z)), 0);
+        assert_eq!(pedal_level(rest.axis(Axis::Rz)), 0);
+        let reading = Reading::new(
+            &Controls {
+                steer: 0.0,
+                accel: 1.0,
+                brake: 0.5,
+                buttons: 0,
+            },
+            0,
+            POV_CENTRED,
+        );
+        assert_eq!(pedal_level(reading.axis(Axis::Z)), 65_535);
+        assert_eq!(pedal_level(reading.axis(Axis::Rz)), 32_768);
+        assert_eq!([pedal_level(-7.0), pedal_level(7.0)], [0, 65_535]);
+        assert_eq!(pedal_level(f32::NAN), 0);
     }
 }

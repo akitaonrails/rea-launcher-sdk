@@ -295,6 +295,56 @@ fn buffered_data_reports_what_changed() {
 }
 
 #[test]
+fn a_game_without_directinput_8_reads_the_pedals_through_the_export() {
+    // CMR 1998 steers through WinMM and asks the layer only for the
+    // pedals (`rea_dinput_pedals`). The fake wheel's pedals rest at the
+    // positive end and travel negative, as a Fanatec CSL DD's do.
+    let r = run(
+        "pedals-export",
+        Some(FAKE_WHEEL),
+        false,
+        &[],
+        &[
+            "pedals-only",
+            "pedals",
+            // Past the calibration's first second: throttle floored,
+            // then the brake halfway, then both released.
+            "wait:1100",
+            "input:0:0,-32768,32767,0,0,0,0,0:0:-1",
+            "pedals",
+            "input:0:0,32767,0,0,0,0,0,0:0:-1",
+            "pedals",
+            "input:0:0,32767,32767,0,0,0,0,0:0:-1",
+            "pedals",
+        ],
+    );
+    let all = r.all("pedals");
+    assert_eq!(all.len(), 4, "{:?}", r.lines);
+    assert_eq!(all[0], "1:0,0", "at rest: {:?}", r.lines);
+    assert_eq!(all[1], "1:65535,0", "{:?}", r.lines);
+    let (code, levels) = all[2].split_once(':').unwrap();
+    let (throttle, brake) = levels.split_once(',').unwrap();
+    let brake: u32 = brake.parse().unwrap();
+    assert_eq!((code, throttle), ("1", "0"), "{:?}", r.lines);
+    assert!((30_000..=36_000).contains(&brake), "halfway: {brake}");
+    assert_eq!(all[3], "1:0,0", "{:?}", r.lines);
+}
+
+#[test]
+fn the_pedal_export_answers_nothing_when_the_layer_is_off() {
+    let ini = FAKE_WHEEL.replace("mode = auto", "mode = off");
+    for (name, ini) in [("pedals-off", Some(ini.as_str())), ("pedals-none", None)] {
+        let r = run(name, ini, false, &[], &["pedals-only", "pedals"]);
+        assert_eq!(
+            r.value("pedals"),
+            Some("0:57005,57005"),
+            "{name}: {:?}",
+            r.lines
+        );
+    }
+}
+
+#[test]
 fn separate_pedals_merge_into_the_one_wheel() {
     let ini = format!(
         "mode = auto\nfake = wheel+pedals\npedals = {}\n",

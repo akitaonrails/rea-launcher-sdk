@@ -224,6 +224,12 @@ mod game {
             let module = unsafe { LoadLibraryW(name.as_ptr()) };
             println!("loaded={}", !module.is_null());
         }
+        // A game that never creates DirectInput 8 (CMR 1998): only the
+        // layer's pedal export, between the fake devices' inputs.
+        if steps.first().map(String::as_str) == Some("pedals-only") {
+            pedals_only(&steps[1..]);
+            return;
+        }
         let window = hidden_window();
         let mut di: This = null_mut();
         // SAFETY: the game's DirectInput8Create, through its import table.
@@ -397,6 +403,50 @@ mod game {
             let code = method::<GetProperty>(device, 5)(device, 7, &mut gain.diph);
             println!("ffgain={code:#x},{}", gain.dwData);
             Some(device)
+        }
+    }
+
+    /// `pedals` prints `rea_dinput_pedals`'s answer; `input:…` and
+    /// `wait:ms` as in [`run_step`].
+    fn pedals_only(steps: &[String]) {
+        type Pedals = unsafe extern "system" fn(*mut u16) -> i32;
+        type Input = unsafe extern "system" fn(u32, *const i32, u32, u32) -> i32;
+        for step in steps {
+            let parts: Vec<&str> = step.split(':').collect();
+            let number = |i: usize| {
+                parts
+                    .get(i)
+                    .and_then(|v| v.parse::<i64>().ok())
+                    .unwrap_or(0)
+            };
+            match parts[0] {
+                "pedals" => {
+                    let mut out = [0xdead_u16; 2];
+                    let code = export::<Pedals>(&layer(), c"rea_dinput_pedals")
+                        // SAFETY: two writable u16.
+                        .map_or(-1, |pedals| unsafe { pedals(out.as_mut_ptr()) });
+                    println!("pedals={code}:{},{}", out[0], out[1]);
+                }
+                "input" => {
+                    let axes: Vec<i32> = parts[2]
+                        .split(',')
+                        .map(|v| v.parse().unwrap_or(0))
+                        .collect();
+                    if let Some(input) = export::<Input>(&layer(), c"rea_dinput_fake_input") {
+                        // SAFETY: the fake device's axes, read during the call.
+                        unsafe {
+                            input(
+                                number(1) as u32,
+                                axes.as_ptr(),
+                                number(3) as u32,
+                                number(4) as u32,
+                            )
+                        };
+                    }
+                }
+                "wait" => std::thread::sleep(std::time::Duration::from_millis(number(1) as u64)),
+                _ => println!("unknown step {step}"),
+            }
         }
     }
 

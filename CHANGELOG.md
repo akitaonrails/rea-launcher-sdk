@@ -82,6 +82,14 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   RS50), and a Wine test that the game still gets the one 4-axis,
   32-button virtual wheel from it. The fake no longer overflows its button
   mask past 32 buttons.
+- `rea_dinput.dll` exports `rea_dinput_pedals(out: *mut u16) -> i32`
+  (`rea_dinput::PEDALS_EXPORT`) for a game that doesn't read DirectInput 8
+  itself: its own hook library loads the DLL and gets throttle and brake
+  (0..=65535) from the player's wheel and pedals, through the same plan,
+  calibration and `rea_wheel.ini` settings as the virtual wheel, held
+  shared in the background. First user: Colin McRae Rally (1998), which
+  steers through WinMM and had XInput-only pedals
+  (rea-colin-mcrae#11). Opt-in: nothing calls it unless a launcher does.
 
 ### Changed
 

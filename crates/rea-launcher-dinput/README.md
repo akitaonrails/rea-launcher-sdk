@@ -246,6 +246,32 @@ real-game run bound the virtual wheel this way). A game that creates
 DirectInput before its plugins load, or that loads `dinput8` with
 `GetProcAddress`, gets its DirectInput untouched.
 
+## Games that don't use DirectInput 8: the pedal export
+
+Colin McRae Rally (1998) reads its wheel through WinMM, and its pedals
+come from the launcher's own hook library, which writes throttle and
+brake into the game. For such a game the DLL exports
+
+```c
+int __stdcall rea_dinput_pedals(unsigned short out[2]);
+```
+
+(`rea_dinput::PEDALS_EXPORT`). The hook library loads `rea_dinput.dll`
+(next to the game, with `rea_wheel.ini`) and calls it each frame: on
+the first call the layer creates the system's DirectInput 8, picks and
+opens the wheel and pedals with the same plan, calibration and settings
+as the virtual wheel (`mode`, `device`, `pedals`, `invert_*`, the
+`gas_*`/`brake_*` calibration, the first-second guess without one), and
+acquires them **shared, in the background** (no window, no force
+feedback, so the game keeps its own access to the wheel). Each call
+writes throttle to `out[0]` and brake to `out[1]`, 0 released ..= 65535
+pressed, and returns 1. It returns 0 and writes nothing when the layer is
+off (`mode = off`, no settings file, `REA_WHEEL_MODE=off`) or (`auto`) no
+wheel was attached at the first call; the caller keeps its other input.
+A game that doesn't import `dinput8` is not changed by the DLL's
+`DllMain`. Tested under Wine with the fake wheel
+(`tests/game.rs`, `pedals-only` runs of the stand-in game).
+
 ## Tests
 
 - Host: `cargo test -p rea-launcher-dinput` (format translation, axis

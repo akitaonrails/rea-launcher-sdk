@@ -40,6 +40,15 @@ pub use devices::MODE_ENV;
 /// The DLL's file name, next to the game's executable.
 pub const DLL: &str = "rea_dinput.dll";
 
+/// The export for a game that doesn't read DirectInput 8 itself (CMR
+/// 1998 steers through WinMM): its own hook library loads [`DLL`] and
+/// calls `rea_dinput_pedals(out: *mut u16) -> i32` (`extern "system"`)
+/// each frame for throttle and brake, 0 released ..= 65535 pressed, from
+/// the player's wheel and pedals after [`rea_launcher::wheel::dinput::FILE`]'s
+/// settings and calibration. It returns 0 and writes nothing when the
+/// layer is off or (`auto`) no wheel was attached at the first call.
+pub const PEDALS_EXPORT: &str = "rea_dinput_pedals";
+
 /// The export a game's runtime copy imports so the loader maps the DLL at
 /// start-up ([`import_into`]); the work is done in `DllMain`.
 pub const LOAD_EXPORT: &str = "rea_dinput_load";
