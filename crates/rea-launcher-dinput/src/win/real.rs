@@ -164,6 +164,9 @@ pub(super) unsafe fn attached(di: &Com<DirectInputVtbl>) -> Vec<Attached> {
         DIENUM_CONTINUE as BOOL
     }
     let mut found: Vec<DIDEVICEINSTANCEA> = Vec::new();
+    // Each step is logged before it calls the driver, so a log cut short
+    // by a crash names the call and the device it was in.
+    log!("listing the game controllers");
     // SAFETY: a live DirectInput; the callback only pushes to `found`.
     let code = unsafe {
         (di.vtbl().enum_devices)(
@@ -180,8 +183,17 @@ pub(super) unsafe fn attached(di: &Com<DirectInputVtbl>) -> Vec<Attached> {
     found
         .iter()
         .filter_map(|instance| {
+            log!(
+                "checking {} {}",
+                super::from_ansi(&instance.tszProductName),
+                guid_text(&instance.guidInstance)
+            );
             // SAFETY: the caller's contract.
-            let caps = unsafe { capabilities(di, &instance.guidInstance) }?;
+            let caps = unsafe { capabilities(di, &instance.guidInstance) };
+            if caps.is_none() {
+                log!("  its capabilities can't be read: left out");
+            }
+            let caps = caps?;
             let product = &instance.guidProduct;
             let (vid, pid) = rig::product_ids(product.data1, product.data4);
             let axes = caps.dwAxes as usize;

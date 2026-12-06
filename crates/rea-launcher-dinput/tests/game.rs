@@ -244,6 +244,32 @@ fn steering_and_pedals_reach_the_game_after_the_lock() {
     );
 }
 
+/// A direct-drive base with every object `c_dfDIJoystick2` carries (8
+/// axes, 128 buttons; a Logitech RS50's shape, #7 of rea-outrun-2006):
+/// the game still sees the one 4-axis, 32-button wheel and drives with it.
+#[test]
+fn a_wheel_with_every_object_still_makes_the_one_wheel() {
+    let r = run(
+        "big",
+        Some("mode = auto\nfake = wheel big\n"),
+        false,
+        &[],
+        &["read", "input:0:8192,32767,32767,0,0,0,0,0:5:9000", "read"],
+    );
+    assert_eq!(r.first_device(), "rea wheel", "{:?}", r.lines);
+    assert_eq!(r.value("caps"), Some("axes:4 buttons:32 povs:1 ff:true"));
+    assert_eq!(
+        r.all("state"),
+        [
+            "0x0:127,127,0,0 buttons=0x0 pov=-1",
+            "0x0:255,127,0,0 buttons=0x5 pov=9000",
+        ],
+        "{:?}",
+        r.lines
+    );
+    assert!(r.lines.iter().any(|l| l == "done"));
+}
+
 #[test]
 fn buffered_data_reports_what_changed() {
     let r = run(
@@ -774,7 +800,9 @@ fn the_log_says_what_happened_when_asked() {
     let log = std::fs::read_to_string(r.dir.join(rea_dinput::log::FILE)).unwrap();
     for line in [
         "mode auto",
+        "listing the game controllers",
         "found rea fake wheel",
+        "opening rea fake wheel",
         "virtual wheel from rea fake wheel",
         "SetDataFormat: 272 bytes",
         "Acquire: 0x0",

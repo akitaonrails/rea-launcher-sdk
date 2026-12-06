@@ -112,6 +112,7 @@ impl Source {
     }
 
     fn open_attached(&self, attached: &Attached) -> Result<Real, HRESULT> {
+        log!("opening {}", attached.device.id.name);
         let com = match attached.fake {
             Some(index) => fake::open(index).ok_or(hr::GENERIC)?,
             None => {

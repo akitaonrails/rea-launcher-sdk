@@ -40,6 +40,9 @@ pub struct Quirks {
     pub broken: bool,
     /// `lockedprops`: refuses autocentre and gain while acquired.
     pub locked_props: bool,
+    /// `big`: a direct-drive base with every object `c_dfDIJoystick2`
+    /// can carry, 8 axes and 128 buttons (a Logitech RS50's shape).
+    pub big: bool,
 }
 
 /// The fake devices of a settings file.
@@ -88,6 +91,7 @@ impl Fake {
                 "norestart" => &mut quirks.no_restart,
                 "broken" => &mut quirks.broken,
                 "lockedprops" => &mut quirks.locked_props,
+                "big" => &mut quirks.big,
                 _ => return None,
             };
             *quirk = true;
@@ -104,12 +108,13 @@ impl Fake {
             guid: guid.into(),
         };
         let max = 32_767;
+        let (axes, buttons) = if self.quirks.big { (8, 128) } else { (3, 12) };
         let wheel = |rest| {
             fake(
                 id("rea fake wheel", 0x0eb7, 0x0020, WHEEL_GUID),
                 rig::DEVTYPE_DRIVING,
-                3,
-                12,
+                axes,
+                buttons,
                 true,
                 rest,
             )
@@ -174,7 +179,7 @@ mod tests {
             plain(Set::WheelAndPedals)
         );
         let quirky =
-            Fake::from_cfg("fake = wheel unplugged busy nogain norestart broken lockedprops\n")
+            Fake::from_cfg("fake = wheel unplugged busy nogain norestart broken lockedprops big\n")
                 .unwrap();
         assert_eq!(
             quirky.quirks,
@@ -185,6 +190,7 @@ mod tests {
                 no_restart: true,
                 broken: true,
                 locked_props: true,
+                big: true,
             }
         );
         assert_eq!(Fake::from_cfg("fake = car\n"), None);
@@ -198,5 +204,7 @@ mod tests {
         assert_eq!(devices[0].device.kind, Kind::Wheel);
         assert_eq!(devices[1].device.kind, Kind::Other);
         assert_eq!(Fake::from_cfg("fake = wheel").unwrap().devices().len(), 1);
+        let big = &Fake::from_cfg("fake = wheel big").unwrap().devices()[0].device;
+        assert_eq!((big.kind, big.axes, big.buttons), (Kind::Wheel, 8, 128));
     }
 }

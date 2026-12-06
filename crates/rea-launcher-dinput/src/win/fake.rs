@@ -371,7 +371,9 @@ unsafe extern "system" fn get_device_state(this: This, size: u32, data: *mut c_v
             .enumerate()
             .take(d.spec.device.buttons)
         {
-            *button = if d.buttons & (1 << n) != 0 { 0x80 } else { 0 };
+            // Buttons past the 32 a test can press stay up.
+            let down = n < 32 && d.buttons & (1 << n) != 0;
+            *button = if down { 0x80 } else { 0 };
         }
         // SAFETY: the layer's buffer of JOYSTATE2_SIZE bytes.
         unsafe { data.cast::<DIJOYSTATE2>().write_unaligned(state) };
