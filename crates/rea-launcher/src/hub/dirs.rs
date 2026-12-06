@@ -87,6 +87,17 @@ impl HubPaths {
     pub fn shared_wheel_file() -> PathBuf {
         shared_wheel_file_in(cfg!(windows), &|k| std::env::var_os(k))
     }
+    /// Where to look for the shared `wheel.ini`, in order: the
+    /// [`HubPaths::shared_wheel_file`] of this build; then, in a Windows
+    /// build run by Wine on Linux, the Linux one through Wine's `Z:` drive,
+    /// since the Linux hubs and rea-rad-mobile's wizard write it there,
+    /// not into a Wine prefix. Wine drops `HOME` and `XDG_DATA_HOME`, so
+    /// the Linux data folder comes from `REA_HOST_DATA_HOME`, which
+    /// `shell/rea-play.sh` exports (`XDG_DATA_HOME` and `HOME` are still
+    /// read, for a runner that passes them).
+    pub fn shared_wheel_files() -> Vec<PathBuf> {
+        shared_wheel_files_in(cfg!(windows), &|k| std::env::var_os(k))
+    }
     /// A game's settings file.
     pub fn settings(&self, slug: &str) -> PathBuf {
         self.data.join("settings").join(format!("{slug}.cfg"))
@@ -134,9 +145,79 @@ fn shared_wheel_file_in(windows: bool, env: &dyn Fn(&str) -> Option<OsString>) -
     default_data(windows, "rea", &var).join("wheel.ini")
 }
 
+fn shared_wheel_files_in(windows: bool, env: &dyn Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    let mut out = vec![shared_wheel_file_in(windows, env)];
+    if windows {
+        let unix = |k: &str| {
+            env(k)
+                .and_then(|v| v.into_string().ok())
+                .filter(|v| v.starts_with('/'))
+        };
+        let file = match unix("REA_WHEEL_PROFILE") {
+            Some(p) => Some(p),
+            None if env("REA_WHEEL_PROFILE").is_some_and(|v| !v.is_empty()) => None,
+            None => unix("REA_HOST_DATA_HOME")
+                .or_else(|| unix("XDG_DATA_HOME"))
+                .or_else(|| {
+                    unix("HOME").map(|h| format!("{}/.local/share", h.trim_end_matches('/')))
+                })
+                .map(|base| format!("{}/rea/wheel.ini", base.trim_end_matches('/'))),
+        };
+        out.extend(file.map(|f| PathBuf::from(format!("Z:{}", f.replace('/', "\\")))));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The review of rea-launcher-sdk#5's fix: the CMR games' layer is a
+    /// Windows DLL; under Wine on Linux it must also find the wheel.ini the
+    /// Linux hubs write in ~/.local/share/rea, through Z:.
+    #[test]
+    fn under_wine_the_linux_shared_wheel_file_is_looked_for_too() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| OsString::from(v))
+            }
+        };
+        let wine = env(&[
+            ("LOCALAPPDATA", r"C:\users\steamuser\AppData\Local"),
+            ("REA_HOST_DATA_HOME", "/home/player/.local/share"),
+        ]);
+        let files = shared_wheel_files_in(true, &wine);
+        assert_eq!(files.len(), 2, "{files:?}");
+        assert_eq!(
+            files[1],
+            PathBuf::from(r"Z:\home\player\.local\share\rea\wheel.ini")
+        );
+        let xdg = env(&[("HOME", "/home/player"), ("XDG_DATA_HOME", "/data/xdg/")]);
+        assert_eq!(
+            shared_wheel_files_in(true, &xdg)[1],
+            PathBuf::from(r"Z:\data\xdg\rea\wheel.ini")
+        );
+        // a Windows-style HOME (real Windows) adds nothing
+        let windows = env(&[
+            ("HOME", r"C:\Users\p"),
+            ("LOCALAPPDATA", r"C:\Users\p\AppData\Local"),
+        ]);
+        assert_eq!(shared_wheel_files_in(true, &windows).len(), 1);
+        // the player's own file wins and is taken as given
+        let own = env(&[
+            ("HOME", "/home/player"),
+            ("REA_WHEEL_PROFILE", "/mnt/wheel.ini"),
+        ]);
+        assert_eq!(
+            shared_wheel_files_in(true, &own)[1],
+            PathBuf::from(r"Z:\mnt\wheel.ini")
+        );
+        // a Linux build looks in one place
+        assert_eq!(shared_wheel_files_in(false, &wine).len(), 1);
+    }
 
     const DIRS: HubDirs = HubDirs {
         env_prefix: "ID",

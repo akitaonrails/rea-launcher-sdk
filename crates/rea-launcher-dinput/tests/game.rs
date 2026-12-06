@@ -223,8 +223,10 @@ fn steering_and_pedals_reach_the_game_after_the_lock() {
             // A sixteenth left: a quarter of the lock.
             "input:0:-2048,32767,32767,0,0,0,0,0:0:-1",
             "read",
-            // Past the calibration's first second: both pedals floored.
-            "wait:1100",
+            // Once the pedals have rested for the guess's hold
+            // (rig::REST_HOLD, 2 s): both pedals floored.
+            "wait:2100",
+            "read",
             "input:0:0,-32768,-32768,0,0,0,0,0:0:-1",
             "read",
             "input:0:0,-32768,32767,0,0,0,0,0:0:-1",
@@ -235,6 +237,7 @@ fn steering_and_pedals_reach_the_game_after_the_lock() {
         r.all("state"),
         [
             "0x0:255,127,0,0 buttons=0x5 pov=9000",
+            "0x0:96,127,0,0 buttons=0x0 pov=-1",
             "0x0:96,127,0,0 buttons=0x0 pov=-1",
             "0x0:127,127,255,255 buttons=0x0 pov=-1",
             "0x0:127,255,255,0 buttons=0x0 pov=-1",
@@ -355,13 +358,19 @@ fn separate_pedals_merge_into_the_one_wheel() {
         Some(&ini),
         false,
         &[],
-        &["wait:1100", "input:1:-32768,32767,0,0,0,0,0,0:1:-1", "read"],
+        &[
+            "read",
+            "wait:2100",
+            "read",
+            "input:1:-32768,32767,0,0,0,0,0,0:1:-1",
+            "read",
+        ],
     );
     assert_eq!(r.first_device(), "rea wheel");
     // Throttle on the pedal device, floored; its button after the
     // wheel's twelve.
     assert_eq!(
-        r.value("state"),
+        r.all("state").last().copied(),
         Some("0x0:127,255,255,0 buttons=0x1000 pov=-1"),
         "{:?}",
         r.lines

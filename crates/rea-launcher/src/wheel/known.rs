@@ -33,6 +33,10 @@ const LITE_STAR_PXN: u16 = 0x11ff;
 /// SDL2 we ship).
 const PXN: u16 = 0x36e6;
 const SIMUCUBE: u16 = 0x16d0;
+/// STMicroelectronics: Simagic's and VRS's bases use its vendor ID.
+const STMICRO: u16 = 0x0483;
+const ASETEK: u16 = 0x2433;
+const CAMMUS: u16 = 0x3416;
 
 const fn w(vid: u16, pid: u16, name: &'static str, rotation: u16, up: u8, down: u8) -> KnownWheel {
     KnownWheel {
@@ -181,15 +185,32 @@ pub fn lookup(vid: u16, pid: u16) -> Option<&'static KnownWheel> {
 /// for, so a game's centring force at full strength can rock it from
 /// lock to lock (rea-teknoparrot-sega-series#6, a CSL DD cutting out).
 /// Launchers start such a wheel at [`crate::ffb::DIRECT_DRIVE_STRENGTH`]
-/// until the player picks a strength. Every MOZA base and PXN's own
-/// vendor ID (the VD series) are direct drive; Fanatec's CSL DD / GT DD
-/// Pro in PC and compatibility mode; Simucube 1 and 2 (`16d0` is shared
-/// with other open-hardware makers, so only their product IDs).
+/// until the player picks a strength.
+///
+/// The IDs are SDL's wheel list (`SDL_joystick.c`, `wheel_devices`, 2026)
+/// and Linux's `hid-ids.h`: every MOZA base (both lists; `_2` IDs too) and
+/// PXN's own vendor ID (the VD series); Fanatec's Podium DD1 (`0006`) and
+/// DD2 (`0007`) and CSL DD / GT DD Pro (`0020`); Logitech's PRO Racing
+/// Wheel (`c268` PC, `c269` PlayStation, `c272` Xbox); Simucube 1 and 2
+/// (`16d0` is shared by open-hardware makers, so only their products);
+/// Simagic (`0483:0522`) and VRS DirectForce Pro (`0483:a355`) under
+/// STMicroelectronics' ID; Asetek and Cammus bases.
+///
+/// Fanatec `0004` is the ClubSport Wheel Base V2.5, a belt drive, but a
+/// CSL DD in compatibility mode reports it too (rea-teknoparrot-sega-series#8
+/// saw it): it is counted as direct drive, since starting a belt base at
+/// half strength only makes it lighter, while a direct-drive base at full
+/// strength can oscillate until it cuts out. Not listed, for want of an ID
+/// in either source: Logitech RS50, Thrustmaster T818.
 pub fn direct_drive(vid: u16, pid: u16) -> bool {
     match vid {
         MOZA | PXN => true,
-        FANATEC => matches!(pid, 0x0020 | 0x0004),
+        FANATEC => matches!(pid, 0x0004 | 0x0006 | 0x0007 | 0x0020),
+        LOGITECH => matches!(pid, 0xc268 | 0xc269 | 0xc272),
         SIMUCUBE => matches!(pid, 0x0d5a | 0x0d5f | 0x0d60 | 0x0d61),
+        STMICRO => matches!(pid, 0x0522 | 0xa355),
+        ASETEK => matches!(pid, 0xf300 | 0xf301 | 0xf303 | 0xf306),
+        CAMMUS => matches!(pid, 0x0301 | 0x0302),
         _ => false,
     }
 }
@@ -248,6 +269,20 @@ mod tests {
         assert!(!direct_drive(0x0eb7, 0x0e03), "CSL Elite: belt");
         assert!(!direct_drive(0x046d, 0xc24f), "G29: gears");
         assert!(!direct_drive(0x16d0, 0x0001), "someone else on 16d0");
+        // the review's additions, from SDL's wheel list and hid-ids.h
+        for (vid, pid, name) in [
+            (0x0eb7, 0x0006, "Podium DD1"),
+            (0x0eb7, 0x0007, "Podium DD2"),
+            (0x046d, 0xc268, "Logitech PRO Racing Wheel, PC"),
+            (0x046d, 0xc272, "Logitech PRO Racing Wheel, Xbox"),
+            (0x0483, 0x0522, "Simagic"),
+            (0x2433, 0xf301, "Asetek Forte"),
+            (0x3416, 0x0302, "Cammus C12"),
+        ] {
+            assert!(direct_drive(vid, pid), "{name}");
+        }
+        assert!(!direct_drive(0x0eb7, 0x0001), "ClubSport V2: belt");
+        assert!(!direct_drive(0x0483, 0x5750), "another STM device");
     }
 
     #[test]

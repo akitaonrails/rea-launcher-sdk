@@ -127,6 +127,7 @@ empty value (empty means "none").
 |---|---|---|
 | `REA_APP` | — (required) | state folder and prefix name, e.g. `cmr3-launcher` |
 | `REA_MODE` | `wine` | `wine` or `native` (no Wine: SCR) |
+| `REA_HOST_DATA_HOME` | `${XDG_DATA_HOME:-$HOME/.local/share}` | exported: the Linux data folder, for Windows programs under Wine (Wine drops `HOME`); the wheel layer finds the shared `rea/wheel.ini` there through `Z:` |
 | `REA_EXE` | found | the launcher program. When empty, the library looks for `$REA_HERE/$REA_EXE_NAME`, then `$REA_HERE/../$REA_EXE_NAME`, then each path in `REA_EXE_SEARCH`. Relative entries are taken from `REA_HERE` (the script's folder), never the current directory. Native mode needs it executable |
 | `REA_EXE_NAME`, `REA_EXE_HINT` | —, `REA_EXE` | the file name, and the variable named in the "not found" message (stderr, exit 1) |
 | `REA_HERE`, `REA_NAME` | dir and name of `$0` | the script's folder and name |
