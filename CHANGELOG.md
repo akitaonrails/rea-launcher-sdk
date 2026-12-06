@@ -42,6 +42,18 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   Verify: `scripts/wine-test` passes; with `log = on`, `rea_wheel.log`
   says `calibration from the shared wheel.ini` (or `from rea_wheel.ini`,
   or `guessed from where the pedals rest`) and lists the wheel's axes.
+- Hub launchers on Wayland: the hub now measures the monitor in pixels
+  (`monitor_size` times egui's pixels per point, the zoom included). Before,
+  every 16:9 screen measured 1280×720 and a Steam Deck 1152×720 (not a Deck),
+  so the Recommended look was drawn and shown at 1280×720 and the Steam Deck
+  look was never picked by itself. Nothing to change in a launcher; a
+  player's saved look is kept, only a first start (no settings file yet)
+  gets the right size. Verify: the hub tests pass, and on a Wayland desktop
+  a new game's settings say your screen's size.
+- Hub launchers: while a game runs the hub draws 10 frames a second instead
+  of 60 (it only waits for the session). Nothing to change; a launcher whose
+  `HubBackend::pad` returns queued events rather than a snapshot must still
+  drain them (all four hubs return a snapshot). Verify: the hub tests pass.
 
 ### Added
 
@@ -73,6 +85,14 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   reading), in the launcher's Wheel tab as in the game.
 - `rea_launcher_dinput::devices::Merge::profile`: a guess that found no
   pedals keeps following the readings after the one-second window.
+- `rea_launcher_ui::hub`: the monitor measured at the hub's zoom
+  (`hub::tests::the_screen_is_measured_in_pixels_whatever_the_zoom`;
+  rea-teknoparrot-initial-d-series#33).
+- `rea_launcher_ui::hub`: the full-screen hub no longer redraws 60 times a
+  second behind a running game, sharing a laptop's CPU power and integrated
+  GPU with it for the whole session
+  (`hub::tests::a_running_game_leaves_the_hub_drawing_ten_frames_a_second`;
+  rea-teknoparrot-nintendo-series#8, rea-teknoparrot-initial-d-series#33).
 
 ## [0.12.10] - 2026-12-04
 

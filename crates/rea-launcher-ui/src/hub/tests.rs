@@ -1634,3 +1634,76 @@ fn a_click_on_another_tile_only_selects_it() {
     assert_eq!(h.state().model().selected, 1);
     assert!(h.state().message().is_none(), "nothing started");
 }
+
+/// The looks are decided for the monitor in pixels. On Wayland winit knows
+/// the window's monitor only once its surface is shown, after the first
+/// frames, when the hub has zoomed its 720-line design to the screen; egui
+/// gives the monitor's size in points at that zoom (`ViewportInfo::
+/// monitor_size`). Measured with the native scale alone, every 16:9 screen
+/// was 1280×720 and a Steam Deck 1152×720, not a Deck (#33 of the Initial D
+/// hub: Recommended drawn for 1280×720 on a 1366×768 laptop).
+#[test]
+fn the_screen_is_measured_in_pixels_whatever_the_zoom() {
+    for (i, (screen, size)) in [
+        ((1366, 768), egui::vec2(1366.0, 768.0)),
+        ((1920, 1080), egui::vec2(1920.0, 1080.0)),
+        ((1280, 800), SIZE_800),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let t = tmp(&format!("screen-zoom-{i}"));
+        let mut h = window_sized(&t, &[], size);
+        assert_eq!(h.state().screen, None, "no monitor known yet");
+        let ppp = h.ctx.pixels_per_point();
+        assert!(ppp > 1.0, "the design zoomed to {size:?}: {ppp}");
+        h.input_mut()
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .monitor_size = Some(egui::vec2(screen.0 as f32, screen.1 as f32) / ppp);
+        h.run_steps(1);
+        assert_eq!(h.state().screen, Some(screen), "{size:?}");
+    }
+}
+
+/// While a game runs the hub only waits for its session (nothing on it
+/// moves or takes input), so it draws a frame every 100 ms, not 60 a second
+/// behind the game: on a laptop the full-screen hub shared the CPU's power
+/// and the integrated GPU with the game for the whole session.
+#[test]
+fn a_running_game_leaves_the_hub_drawing_ten_frames_a_second() {
+    let repaint = |h: &H| {
+        h.output()
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|v| v.repaint_delay)
+            .unwrap()
+    };
+    let (_t, mut h) = hub_with("idle-while-running", &[1]);
+    select(&mut h, 1);
+    h.run_steps(1);
+    assert!(
+        repaint(&h) <= std::time::Duration::from_millis(16),
+        "the menu keeps its pace"
+    );
+    let (tx, _stopped) = scripted(&mut h);
+    click_button(&mut h, "Play");
+    tx.send(Step::Playing).unwrap();
+    wait_says(&mut h, "Arcade Racer 2 is running");
+    for _ in 0..3 {
+        h.run_steps(1);
+        assert!(
+            repaint(&h) >= std::time::Duration::from_millis(100),
+            "{:?}",
+            repaint(&h)
+        );
+    }
+    tx.send(Step::End(Ok(()))).unwrap();
+    testing::wait(&mut h, "the end", |a| !a.is_running());
+    h.run_steps(1);
+    assert!(
+        repaint(&h) <= std::time::Duration::from_millis(16),
+        "back to the menu's pace"
+    );
+}
