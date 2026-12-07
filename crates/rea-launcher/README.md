@@ -20,7 +20,7 @@ made that copy the reference.
 | `cfg` | `launcher.cfg` reading, line editing, value parsers, shared CLI flags; `cfg::spec` option tables (`Kind::Decimal { min, max, places }`: a fraction such as a 0–0.30 dead zone, bounds in steps of 10^-places, parsed as `Value::Decimal(Decimal)`) |
 | `wine` | `WINEDLLOVERRIDES` merge, Wine detection from the environment, winebus names |
 | `download` | Pinned, resumable, verified downloads; unpacking with the `zip` feature |
-| `env` | Child environments and the `CreateProcessW` environment block |
+| `env` | Child environments, `CreateProcessW` environment blocks, and `compat_layer_as_invoker` (`__COMPAT_LAYER` `RunAsInvoker` fallback for os error 740) |
 | `identify` | SHA-256 tables, hex, PE32 check |
 | `installer` | A game's Inno Setup installer instead of an installed game: `detect` by SHA-256 and part sizes, `begin`/`finish`/`abandon` into a folder of the launcher's own (`begin_again` when a marked folder fails the game check: unpacked again), collisions (`prefer`), repack files the launcher bundles (`drop`), the `.rea-unpacked` marker; `UnpackJob` for the progress window (docs/playbooks/installers.md) |
 | `patch` | Declarative patch sets (`PatchSet`, `apply_sets`, `describe`), byte sites, signatures, caves, result hashes |

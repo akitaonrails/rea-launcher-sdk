@@ -44,6 +44,42 @@ pub fn merge_env(
     vars
 }
 
+/// Windows' compatibility-layer environment variable (`apphelp.dll`).
+pub const COMPAT_LAYER: &str = "__COMPAT_LAYER";
+
+/// Whether a Windows `AppCompatFlags\Layers` or `__COMPAT_LAYER` value asks
+/// for administrator elevation (`RUNASADMIN`).
+pub fn has_run_as_admin(layer: &str) -> bool {
+    layer
+        .split_whitespace()
+        .any(|token| token.eq_ignore_ascii_case("RUNASADMIN"))
+}
+
+/// A `__COMPAT_LAYER` value that asks Windows to run the child with the
+/// caller's token (`RunAsInvoker`), keeping any non-admin flags already in
+/// `existing` (such as `HIGHDPIAWARE`) and dropping leading `~` markers and
+/// `RUNASADMIN`. Used when `CreateProcessW` fails with
+/// `ERROR_ELEVATION_REQUIRED` (os error 740).
+pub fn compat_layer_as_invoker(existing: Option<&str>) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut has_invoker = false;
+    if let Some(existing) = existing {
+        for token in existing.split_whitespace() {
+            if token == "~" || token.eq_ignore_ascii_case("RUNASADMIN") {
+                continue;
+            }
+            if token.eq_ignore_ascii_case("RUNASINVOKER") {
+                has_invoker = true;
+            }
+            out.push(token);
+        }
+    }
+    if !has_invoker {
+        out.push("RunAsInvoker");
+    }
+    out.join(" ")
+}
+
 /// A `CREATE_UNICODE_ENVIRONMENT` block: `NAME=value\0` each, then `\0`.
 pub fn environment_block(vars: &[(OsString, OsString)]) -> Vec<u16> {
     let mut block = Vec::new();
@@ -124,5 +160,27 @@ mod tests {
         let expected: Vec<u16> = "A=1\0B=\0\0".encode_utf16().collect();
         assert_eq!(block, expected);
         assert_eq!(environment_block(&[]), [0, 0]);
+    }
+
+    #[test]
+    fn compat_layer_as_invoker_keeps_other_flags_and_drops_run_as_admin() {
+        assert_eq!(compat_layer_as_invoker(None), "RunAsInvoker");
+        assert_eq!(compat_layer_as_invoker(Some("   ")), "RunAsInvoker");
+        assert_eq!(
+            compat_layer_as_invoker(Some("~ HIGHDPIAWARE")),
+            "HIGHDPIAWARE RunAsInvoker"
+        );
+        assert_eq!(
+            compat_layer_as_invoker(Some("~ RUNASADMIN HIGHDPIAWARE RunAsAdmin")),
+            "HIGHDPIAWARE RunAsInvoker"
+        );
+        assert_eq!(
+            compat_layer_as_invoker(Some("RunAsInvoker HIGHDPIAWARE")),
+            "RunAsInvoker HIGHDPIAWARE"
+        );
+        assert!(has_run_as_admin("~ RUNASADMIN"));
+        assert!(has_run_as_admin("HIGHDPIAWARE RunAsAdmin"));
+        assert!(!has_run_as_admin("~ HIGHDPIAWARE"));
+        assert!(!has_run_as_admin("RUNASADMIN_EXTRA"));
     }
 }

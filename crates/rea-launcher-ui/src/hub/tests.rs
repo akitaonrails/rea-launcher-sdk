@@ -253,6 +253,8 @@ struct Fake {
     ended: usize,
     /// Scans started, shared with the scan threads (the launcher's hash cache).
     scans: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// Holds a scan thread in flight until cleared, for deterministic overlap tests.
+    hold_scan: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Fake {
@@ -275,6 +277,7 @@ impl Fake {
             extra_reads: std::cell::Cell::new(0),
             ended: 0,
             scans: Default::default(),
+            hold_scan: Default::default(),
         }
     }
 }
@@ -333,8 +336,15 @@ impl HubBackend for Fake {
 
     fn scanner(&self) -> Scanner<Library> {
         let scans = std::sync::Arc::clone(&self.scans);
+        let hold = std::sync::Arc::clone(&self.hold_scan);
         Box::new(move |roots| {
             scans.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while hold.load(std::sync::atomic::Ordering::SeqCst)
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             scan(roots)
         })
     }
@@ -1189,6 +1199,8 @@ fn rescan_looks_again_and_finds_a_new_game() {
 fn a_rescan_during_a_scan_runs_after_it() {
     let (_t, mut h) = hub("rescan-twice");
     open_tab(&mut h, Tab::Settings);
+    let hold = std::sync::Arc::clone(&h.state().backend().hold_scan);
+    hold.store(true, std::sync::atomic::Ordering::SeqCst);
     click_button(&mut h, "Rescan");
     assert!(h.state().scanning());
     // the button is off while looking, but the pad can still press it
@@ -1196,6 +1208,7 @@ fn a_rescan_during_a_scan_runs_after_it() {
     h.state_mut().model.focus = Focus::Item(n - 2);
     h.state_mut().backend_mut().pads = vec![Input::Press];
     h.run_steps(1);
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
     testing::wait(&mut h, "both scans", |a| {
         !a.scanning() && a.library().is_some()
     });

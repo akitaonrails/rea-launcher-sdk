@@ -271,6 +271,11 @@ fresh; replace "$L/packaging/third-party.txt" 'https://github.com/upstream/fixer
 expect "a watched pin of a commit archive (CMR3's vkBasalt)" error watch-pins
 fresh; printf 'other upstream/other other-\n' >> "$L/packaging/upstream-watch.txt"
 expect "a watched name with no pin" error watch-pins
+fresh; replace "$L/packaging/third-party.txt" 'fixer-1.0.zip' 'fixer-win64-1.0.zip'
+replace "$L/packaging/upstream-watch.txt" 'fixer-' 'fixer-*-*.zip'
+expect "a watch pattern dropping a platform token (Initial D's flycast-win)" error watch-pins
+fresh; replace "$L/packaging/upstream-watch.txt" 'fixer-' 'wrong-prefix-'
+expect "a watch pattern that does not match the pinned asset" error watch-pins
 fresh; printf 'xidi https://github.com/samuelgr/Xidi/releases/download/v4.3.1/Xidi-v4.3.1.zip %064d\n' 0 >> "$L/packaging/third-party.txt"
 expect "a pinned GitHub release nobody watches (CMR4's Xidi)" warn unwatched-pins
 fresh; rm "$L/.github/workflows/watch-upstream.yml"
@@ -308,7 +313,7 @@ inno_code() { # a launcher that runs the bundled innoextract
 }
 inno_pins() {
   sh -c '. "$1/packaging/pins.sh"; . "$1/packaging/innoextract.sh"; innoextract_pins' sh "$ROOT" >> "$L/packaging/third-party.txt"
-  printf 'innoextract dscharrer/innoextract innoextract-\n' >> "$L/packaging/upstream-watch.txt"
+  printf 'innoextract dscharrer/innoextract innoextract-*-windows.zip\n' >> "$L/packaging/upstream-watch.txt"
 }
 fresh; inno_code
 expect "runs innoextract.exe with no pins and no credit" error innoextract

@@ -9,6 +9,28 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+### Fixed
+
+- `rea_launcher_win32::process::Launch` now retries `CreateProcessW` once
+  with `__COMPAT_LAYER=RunAsInvoker` (`rea_launcher::env::compat_layer_as_invoker`,
+  keeping non-admin flags such as `HIGHDPIAWARE` and dropping `RUNASADMIN`)
+  when Windows refuses to start the child with `ERROR_ELEVATION_REQUIRED`
+  (os error 740). If elevation is still demanded (for example because
+  `RUNASADMIN` is set on the executable in `AppCompatFlags\Layers`), the
+  error names `"Run this program as an administrator"` in `Properties ->
+  Compatibility` (rea-colin-mcrae#12).
+- `scripts/launcher-check` (`watch-pins`) now verifies that each pattern in
+  `packaging/upstream-watch.txt` matches the pinned release filename and
+  keeps any platform or architecture token (`windows`, `win64`, `linux`,
+  `x86_64`, `amd64`, etc.), catching patterns that would match another
+  platform's upload first (rea-teknoparrot-initial-d-series#36).
+- `rea-launcher-ui`: replaced the 30 ms wall-clock race in
+  `hub::tests::a_rescan_during_a_scan_runs_after_it` with an explicit scan
+  latch so heavy parallel test runs do not finish the scan before the
+  in-flight assertion.
+- `shell/tests/supervision.sh`: used a synthetic PID above Linux `pid_max`
+  so the `REA_PROC` check never collides with a live host process.
+
 ## [0.14.0] - 2026-12-06
 
 ### Migration

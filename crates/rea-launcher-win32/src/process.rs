@@ -105,63 +105,126 @@ impl Launch {
     }
 
     /// Starts the process.
+    ///
+    /// When Windows refuses the start with `ERROR_ELEVATION_REQUIRED`
+    /// (os error 740, from an application compatibility database rule,
+    /// installer heuristic or manifest), retries once with
+    /// `__COMPAT_LAYER=RunAsInvoker` added to the child's environment block
+    /// (`rea-colin-mcrae#12`). If Windows still demands elevation (for
+    /// example because `RUNASADMIN` is set on the executable in
+    /// `AppCompatFlags\Layers`), the error explains where to turn it off.
     pub fn spawn(&self) -> Result<Running, String> {
         let application = wide(&self.exe);
-        let mut command = wide(rea_launcher::args::command_line(
-            self.exe.as_os_str(),
-            &self.args,
-        ));
+        let command_line = rea_launcher::args::command_line(self.exe.as_os_str(), &self.args);
         let directory = self.cwd.as_deref().map(wide);
-        let environment = (!self.env.is_empty()).then(|| {
+        let base_flags = if self.hidden { CREATE_NO_WINDOW } else { 0 };
+        self.spawn_with(|environment| {
+            let mut command = wide(command_line.as_str());
+            let mut flags = base_flags;
+            if environment.is_some() {
+                flags |= CREATE_UNICODE_ENVIRONMENT;
+            }
+            // SAFETY: zeroed STARTUPINFOW/PROCESS_INFORMATION are valid inputs
+            // (cb set below).
+            let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
+            startup.cb = size_of::<STARTUPINFOW>() as u32;
+            let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: every buffer outlives the call and `command` is writable,
+            // as CreateProcessW requires; the returned handles are owned by
+            // `Running` from here on.
+            let created = unsafe {
+                CreateProcessW(
+                    application.as_ptr(),
+                    command.as_mut_ptr(),
+                    null(),
+                    null(),
+                    0,
+                    flags,
+                    environment.map_or(null(), |block| block.as_ptr().cast()),
+                    directory.as_ref().map_or(null(), |dir| dir.as_ptr()),
+                    &startup,
+                    &mut info,
+                )
+            };
+            if created == 0 {
+                Err(last_error())
+            } else {
+                Ok(info)
+            }
+        })
+    }
+
+    fn spawn_with(
+        &self,
+        mut create: impl FnMut(Option<&[u16]>) -> Result<PROCESS_INFORMATION, std::io::Error>,
+    ) -> Result<Running, String> {
+        const ELEVATION_REQUIRED: i32 = 740;
+        let first_env = (!self.env.is_empty()).then(|| {
             rea_launcher::env::environment_block(&rea_launcher::env::merge_env(
                 std::env::vars_os(),
                 &self.env,
             ))
         });
-        let mut flags = 0;
-        if self.hidden {
-            flags |= CREATE_NO_WINDOW;
+        match create(first_env.as_deref()) {
+            Ok(info) => Ok(Running(info)),
+            Err(err) if err.raw_os_error() == Some(ELEVATION_REQUIRED) => {
+                let merged = rea_launcher::env::merge_env(std::env::vars_os(), &self.env);
+                let existing = rea_launcher::env::lookup(&merged, rea_launcher::env::COMPAT_LAYER)
+                    .map(|v| v.to_string_lossy().into_owned());
+                let invoker = rea_launcher::env::compat_layer_as_invoker(existing.as_deref());
+                let retry_vars = rea_launcher::env::merge_env(
+                    merged,
+                    &[(rea_launcher::env::COMPAT_LAYER.into(), Some(invoker.into()))],
+                );
+                let retry_block = rea_launcher::env::environment_block(&retry_vars);
+                match create(Some(&retry_block)) {
+                    Ok(info) => Ok(Running(info)),
+                    Err(retry_err) => Err(elevation_error(&self.exe, &retry_err)),
+                }
+            }
+            Err(err) => Err(format!("cannot start {}: {err}", self.exe.display())),
         }
-        if environment.is_some() {
-            flags |= CREATE_UNICODE_ENVIRONMENT;
-        }
-        // SAFETY: zeroed STARTUPINFOW/PROCESS_INFORMATION are valid inputs
-        // (cb set below).
-        let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
-        startup.cb = size_of::<STARTUPINFOW>() as u32;
-        let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-        // SAFETY: every buffer outlives the call and `command` is writable,
-        // as CreateProcessW requires; the returned handles are owned by
-        // `Running` from here on.
-        let created = unsafe {
-            CreateProcessW(
-                application.as_ptr(),
-                command.as_mut_ptr(),
-                null(),
-                null(),
-                0,
-                flags,
-                environment
-                    .as_ref()
-                    .map_or(null(), |block| block.as_ptr().cast()),
-                directory.as_ref().map_or(null(), |dir| dir.as_ptr()),
-                &startup,
-                &mut info,
-            )
-        };
-        if created == 0 {
-            return Err(format!(
-                "cannot start {}: {}",
-                self.exe.display(),
-                last_error()
-            ));
-        }
-        Ok(Running(info))
     }
 
     /// Starts the process and waits for it; its exit code.
     pub fn run(&self) -> Result<u32, String> {
         self.spawn()?.wait()
+    }
+}
+
+/// Formats an `ERROR_ELEVATION_REQUIRED` (os error 740) start failure that
+/// persisted after retrying with `__COMPAT_LAYER=RunAsInvoker`.
+fn elevation_error(exe: &Path, err: &std::io::Error) -> String {
+    const LAYERS: &str = r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
+    const ELEVATION_REQUIRED: i32 = 740;
+    let base = format!("cannot start {}: {err}", exe.display());
+    if err.raw_os_error() != Some(ELEVATION_REQUIRED) {
+        return base;
+    }
+    let name = exe.display().to_string();
+    let user_admin = crate::reg::Key::open_read(crate::reg::Hive::CurrentUser, LAYERS)
+        .ok()
+        .flatten()
+        .and_then(|k| k.string(&name).ok().flatten())
+        .is_some_and(|v| rea_launcher::env::has_run_as_admin(&v));
+    let machine_admin = crate::reg::Key::read_machine(LAYERS)
+        .and_then(|k| k.string(&name))
+        .ok()
+        .flatten()
+        .is_some_and(|v| rea_launcher::env::has_run_as_admin(&v));
+    if user_admin || machine_admin {
+        format!(
+            "{base}\n\n\"Run this program as an administrator\" is turned on for {name} in \
+             Windows Compatibility settings, while the launcher runs without administrator \
+             rights. Right-click {name}, open Properties -> Compatibility, and uncheck \
+             \"Run this program as an administrator\"."
+        )
+    } else {
+        format!(
+            "{base}\n\nWindows asked for administrator rights to start {name}. Check \
+             Properties -> Compatibility on {name} and uncheck \"Run this program as an \
+             administrator\"."
+        )
     }
 }
 
@@ -526,5 +589,64 @@ mod tests {
         );
         assert!(!console.is_alive());
         assert_eq!(console.wait().unwrap(), 1);
+    }
+
+    fn decode_block(block: &[u16]) -> Vec<String> {
+        String::from_utf16_lossy(block)
+            .split('\0')
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect()
+    }
+
+    #[test]
+    fn elevation_required_retries_once_with_run_as_invoker() {
+        let launch =
+            Launch::new(r"C:\rt\Rally.exe").env("__COMPAT_LAYER", "~ RUNASADMIN HIGHDPIAWARE");
+        let mut calls: Vec<Vec<String>> = Vec::new();
+        let running = launch
+            .spawn_with(|env| {
+                let entries = env.map(decode_block).unwrap_or_default();
+                calls.push(entries);
+                if calls.len() == 1 {
+                    Err(std::io::Error::from_raw_os_error(740))
+                } else {
+                    Ok(unsafe { std::mem::zeroed() })
+                }
+            })
+            .unwrap();
+        std::mem::forget(running);
+        assert_eq!(calls.len(), 2);
+        assert!(
+            calls[1]
+                .iter()
+                .any(|e| e == "__COMPAT_LAYER=HIGHDPIAWARE RunAsInvoker"),
+            "{:?}",
+            calls[1]
+        );
+    }
+
+    #[test]
+    fn persistent_elevation_error_names_run_as_admin_layer() {
+        use crate::reg::{Hive, Key};
+        let exe = Path::new(r"C:\rea-test\Elevation740\Rally.exe");
+        let name = exe.display().to_string();
+        let key = Key::create(
+            Hive::CurrentUser,
+            r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers",
+        )
+        .unwrap();
+        key.set_string(&name, "~ RUNASADMIN").unwrap();
+
+        let err = Launch::new(exe)
+            .spawn_with(|_| Err(std::io::Error::from_raw_os_error(740)))
+            .unwrap_err();
+        key.delete_value(&name).unwrap();
+
+        assert!(
+            err.contains("\"Run this program as an administrator\" is turned on"),
+            "{err}"
+        );
+        assert!(err.contains(&name), "{err}");
     }
 }

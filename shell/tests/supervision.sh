@@ -160,9 +160,9 @@ echo "layers=${VK_INSTANCE_LAYERS:-} conf=${VKBASALT_CONFIG_FILE:-} args=$*" > "
 FAKE
 printf '#!/bin/sh\necho "wineserver $*" >> "$T/inner-ws"\n' > "$T/bin/wineserver"
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/sleep"
-printf '#!/bin/sh\n[ -e "$T/alive" ] && echo 4242\nexit 0\n' > "$T/bin/pgrep"
+printf '#!/bin/sh\n[ -e "$T/alive" ] && echo 999999999\nexit 0\n' > "$T/bin/pgrep"
 chmod +x "$T/bin/"*
-mkdir -p "$T/proc/4242"; echo '4242 (Game.exe) S 1' > "$T/proc/4242/stat"
+mkdir -p "$T/proc/999999999"; echo '999999999 (Game.exe) S 1' > "$T/proc/999999999/stat"
 printf 'VK_INSTANCE_LAYERS=L1:L2\nVKBASALT_CONFIG_FILE=%s\nbad name=x\n$(touch %s)=y\n' "$T/a b/\$(x).conf" "$T/pwned" > "$T/game.env"
 PATH=$T/bin:$PATH REA_GAME_ENV_FILE=$T/game.env sh "$REA_INNER" "$REA_EXE" --no-window
 check "game-only env reaches wine, values untouched" "$(cat "$T/wine-env")" \
@@ -177,7 +177,7 @@ cat > "$T/bin/pgrep" <<'FAKE'
 #!/bin/sh
 echo "$2" >> "$T/pgrep-names"
 n=$(cat "$T/polls" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$T/polls"
-[ "$n" -le 4 ] && [ "$2" = "SEGA Rally_SSE1" ] && echo 4242
+[ "$n" -le 4 ] && [ "$2" = "SEGA Rally_SSE1" ] && echo 999999999
 exit 0
 FAKE
 chmod +x "$T/bin/pgrep"
