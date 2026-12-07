@@ -9,6 +9,8 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-07
+
 ### Fixed
 
 - `rea_launcher_win32::process::Launch` now retries `CreateProcessW` once
@@ -1939,6 +1941,7 @@ and OutRun 2006, each piece the reviewed best version across them
   `upstream-watch.yml`; `scripts/sdk-sync` to vendor and drift-check the
   shell and packaging files; `templates/deny.toml`.
 
+[0.14.1]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.12.10...v0.13.0
 [0.11.2]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.11.1...v0.11.2
