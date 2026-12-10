@@ -23,8 +23,10 @@ pub const SCN_CODE_RWX: u32 = 0x0000_0020 | 0x2000_0000 | 0x4000_0000 | 0x8000_0
 
 /// `IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE`.
 const DYNAMIC_BASE: u16 = 0x0040;
+const SCN_WRITE: u32 = 0x8000_0000;
 const DIR_IMPORT: usize = 1;
 const DIR_BOUND_IMPORT: usize = 11;
+const DIR_IAT: usize = 12;
 
 /// Why an image could not be edited.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -418,19 +420,34 @@ pub fn add_import(
     let pe = Pe::parse(bytes)?;
     if let Some(rva) = iat_rva {
         let span = (functions.len() * layout.thunk()) as u32;
-        let writable = pe.sections.iter().any(|s| {
-            s.characteristics & 0x8000_0000 != 0
+        let Some(sec) = pe.sections.iter().find(|s| {
+            s.characteristics & SCN_WRITE != 0
                 && rva >= s.rva
-                && rva + span <= s.rva + s.virtual_size.max(s.raw_size)
-        });
-        if !writable {
+                && rva.saturating_add(span) <= s.rva.saturating_add(s.virtual_size.max(s.raw_size))
+        }) else {
             return Err(EditError::IatOutsideWritableSection { rva });
+        };
+        if rva.saturating_add(span) > sec.rva.saturating_add(sec.raw_size)
+            || (sec.raw_offset as usize).saturating_add((rva - sec.rva + span) as usize)
+                > bytes.len()
+        {
+            return Err(EditError::Outside {
+                what: "import address table",
+                rva,
+            });
         }
     }
     let mut image = bytes.to_vec();
-    // The existing descriptors, unbound.
+    // The existing descriptors, unbound. When DataDirectory[12] (DIR_IAT) is
+    // empty and existing FirstThunk tables live in a read-only section
+    // (OutRun2006Tweaks' OR2006C2C.exe keeps both DIR_IMPORT and FirstThunks
+    // in .rdata), moving DIR_IMPORT to the new section would otherwise stop
+    // Windows 11's LdrpPrepareImportAddressTableForSnap from temporarily
+    // unprotecting .rdata (rea-outrun-2006#7).
     let (old_rva, _) = layout.dir(bytes, DIR_IMPORT)?;
     let bound_dir = layout.dir(bytes, DIR_BOUND_IMPORT)?.0 != 0;
+    let missing_iat_dir = layout.dir(bytes, DIR_IAT)? == (0, 0);
+    let mut readonly_iats: Vec<(usize, u32, u32)> = Vec::new();
     let mut descriptors: Vec<[u8; 20]> = Vec::new();
     if old_rva != 0 {
         let start = offset_of(&pe, old_rva, "import directory")?;
@@ -445,15 +462,49 @@ pub fn add_import(
                 break;
             }
             let field = |i: usize| u32::from_le_bytes(entry[i..i + 4].try_into().unwrap());
-            if field(4) != 0 {
+            let (names_rva, stamp, dll_rva, first_thunk) =
+                (field(0), field(4), field(12), field(16));
+            if stamp != 0 {
                 // Without a name table the loader reads the names from the
                 // address table, which is fine as long as it still holds
                 // them: a stale binding, ignored when there is no bound
                 // import directory.
-                if field(0) == 0 && (bound_dir || !holds_names(bytes, &pe, &layout, field(16))) {
-                    return Err(EditError::BoundWithoutNames { dll_rva: field(12) });
+                if names_rva == 0 && (bound_dir || !holds_names(bytes, &pe, &layout, first_thunk)) {
+                    return Err(EditError::BoundWithoutNames { dll_rva });
                 }
                 entry[4..12].fill(0);
+            }
+            if missing_iat_dir {
+                let sec_idx = pe.sections.iter().position(|s| {
+                    first_thunk >= s.rva
+                        && first_thunk < s.rva.saturating_add(s.virtual_size.max(s.raw_size))
+                });
+                if let Some(idx) = sec_idx
+                    && pe.sections[idx].characteristics & SCN_WRITE == 0
+                {
+                    let table = if names_rva != 0 {
+                        names_rva
+                    } else {
+                        first_thunk
+                    };
+                    let thunks_off = offset_of(&pe, table, "import name table")?;
+                    let mut count = 0usize;
+                    loop {
+                        let (val, _) =
+                            thunk_at(bytes, &layout, thunks_off + count * layout.thunk())?;
+                        count += 1;
+                        if val == 0 {
+                            break;
+                        }
+                    }
+                    let end_rva = first_thunk
+                        .checked_add((count * layout.thunk()) as u32)
+                        .ok_or(EditError::Outside {
+                            what: "import address table",
+                            rva: first_thunk,
+                        })?;
+                    readonly_iats.push((idx, first_thunk, end_rva));
+                }
             }
             descriptors.push(entry);
         }
@@ -504,7 +555,34 @@ pub fn add_import(
     }
     let (mut image, added) = add_section(&image, section, &data, SCN_DATA_RW)?;
     debug_assert_eq!(added.rva, base);
-    layout.set_dir(&mut image, DIR_IMPORT, base, descriptors_size as u32);
+    // Windows ntdll!LdrpMapAndSnapDependency checks `*(ImageBase + FirstThunk) != 0`
+    // before loading a descriptor's DLL (rea-colin-mcrae#7, #14), so a caller-placed
+    // address table also starts with the unbound hint/name RVAs on disk.
+    if let Some(rva) = iat_rva {
+        let caller_iat = offset_of(&pe, rva, "import address table")?;
+        for (k, &value) in thunks.iter().enumerate() {
+            let at = caller_iat + k * thunk;
+            image[at..at + thunk].fill(0);
+            put_u32(&mut image, at, value);
+        }
+    }
+    let out_layout = Layout::read(&image)?;
+    out_layout.set_dir(&mut image, DIR_IMPORT, base, descriptors_size as u32);
+    if !readonly_iats.is_empty() {
+        let first_sec = readonly_iats[0].0;
+        let same_section = readonly_iats.iter().all(|&(idx, _, _)| idx == first_sec);
+        if same_section && out_layout.dir_count > DIR_IAT {
+            let start = readonly_iats.iter().map(|&(_, s, _)| s).min().unwrap();
+            let end = readonly_iats.iter().map(|&(_, _, e)| e).max().unwrap();
+            out_layout.set_dir(&mut image, DIR_IAT, start, end - start);
+        } else {
+            for &(idx, _, _) in &readonly_iats {
+                let flags_at = out_layout.table + idx * 40 + 36;
+                let flags = u32_at(&image, flags_at, "section flags")?;
+                put_u32(&mut image, flags_at, flags | SCN_WRITE);
+            }
+        }
+    }
     Ok(image)
 }
 
@@ -682,14 +760,94 @@ mod tests {
         .unwrap();
         let found = imports(&out).unwrap();
         assert_eq!(found[1].iat_rva, fix_rva + 0x40);
-        // The fix section's bytes are unchanged: the loader fills the slots.
+        // Windows ntdll!LdrpMapAndSnapDependency skips any descriptor whose
+        // FirstThunk[0] is 0 on disk (rea-colin-mcrae#7, #14): the unbound
+        // slots must hold the non-zero hint/name RVAs until the loader
+        // overwrites them with export addresses, without touching bytes past
+        // the table.
         let pe = Pe::parse(&out).unwrap();
         let at = pe.va_to_offset(pe.image_base + u64::from(table)).unwrap();
-        assert_eq!(&out[at..at + 12], &[0; 12]);
+        for k in 0..3 {
+            let rva = u32_at(&out, at + k * 4, "iat slot").unwrap();
+            assert_ne!(rva, 0, "slot {k} must be non-zero on disk for Windows");
+        }
+        assert_eq!(&out[at + 12..at + 16], &[0; 4]);
         // A table in a read-only section is refused.
         assert_eq!(
             add_import(&bytes, ".reaimp", "x.dll", &["a"], Some(0x2000)).unwrap_err(),
             EditError::IatOutsideWritableSection { rva: 0x2000 }
+        );
+    }
+
+    #[test]
+    fn readonly_existing_iat_declares_iat_directory_when_missing() {
+        // OutRun2006Tweaks' OR2006C2C.exe keeps both its import descriptors
+        // and its FirstThunk arrays inside read-only .rdata, with
+        // DataDirectory[12] (DIR_IAT) left at (0, 0). Moving DIR_IMPORT to
+        // the new section without declaring DIR_IAT made Windows 11
+        // ntdll!LdrpPrepareImportAddressTableForSnap leave .rdata read-only
+        // and fault with 0xC0000005 on the first snapped thunk
+        // (rea-outrun-2006#7).
+        let mut rdata = vec![0u8; 0xc0];
+        // Descriptor 0: KERNEL32.dll!ExitProcess, FirstThunk at 0x2080..0x2088.
+        put_u32(&mut rdata, 0, 0x2040);
+        put_u32(&mut rdata, 12, 0x2070);
+        put_u32(&mut rdata, 16, 0x2080);
+        put_u32(&mut rdata, 0x40, 0x2060);
+        put_u32(&mut rdata, 0x80, 0x2060);
+        rdata[0x62..0x62 + 11].copy_from_slice(b"ExitProcess");
+        rdata[0x70..0x70 + 12].copy_from_slice(b"KERNEL32.dll");
+        // Descriptor 1: USER32.dll!GetFocus, FirstThunk at 0x2088..0x2090.
+        put_u32(&mut rdata, 20, 0x2048);
+        put_u32(&mut rdata, 32, 0x20a0);
+        put_u32(&mut rdata, 36, 0x2088);
+        put_u32(&mut rdata, 0x48, 0x2090);
+        put_u32(&mut rdata, 0x88, 0x2090);
+        rdata[0x92..0x92 + 8].copy_from_slice(b"GetFocus");
+        rdata[0xa0..0xa0 + 10].copy_from_slice(b"USER32.dll");
+
+        let mut bytes = image(
+            Format::Pe32,
+            0x40_0000,
+            &[
+                (".text", 0x1000, &[0xc3], CODE),
+                (".rdata", 0x2000, &rdata, DATA),
+            ],
+        );
+        let layout = Layout::read(&bytes).unwrap();
+        layout.set_dir(&mut bytes, DIR_IMPORT, 0x2000, 60);
+        let bytes = roomy(bytes);
+        assert_eq!(
+            Layout::read(&bytes).unwrap().dir(&bytes, 12).unwrap(),
+            (0, 0)
+        );
+
+        let out = add_import(
+            &bytes,
+            ".readi",
+            "rea_dinput.dll",
+            &["rea_dinput_load"],
+            None,
+        )
+        .unwrap();
+        let out_layout = Layout::read(&out).unwrap();
+        assert_eq!(
+            out_layout.dir(&out, 12).unwrap(),
+            (0x2080, 0x10),
+            "DIR_IAT covers both .rdata FirstThunk tables including null terminators"
+        );
+        // Existing non-zero DIR_IAT is preserved untouched, and writable .data
+        // FirstThunks leave DIR_IAT at (0, 0).
+        let again = add_import(&out, ".reahook", "rea_close_hook.dll", &["attach"], None).unwrap();
+        assert_eq!(
+            Layout::read(&again).unwrap().dir(&again, 12).unwrap(),
+            (0x2080, 0x10)
+        );
+        let writable = with_imports(Format::Pe32);
+        let out_rw = add_import(&writable, ".reaimp", "hooks.dll", &["f"], None).unwrap();
+        assert_eq!(
+            Layout::read(&out_rw).unwrap().dir(&out_rw, 12).unwrap(),
+            (0, 0)
         );
     }
 

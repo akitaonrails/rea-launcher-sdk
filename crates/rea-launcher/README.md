@@ -265,6 +265,11 @@ back. Bound imports are unbound; a stale binding (descriptors stamped
 bound with no bound import directory, the address table still holding
 names, as in SEGA Rally Revo's exes) is cleared too, and only a genuinely
 bound descriptor without a name table is refused (`BoundWithoutNames`).
+Caller-placed address tables (`Some(iat_rva)`) are seeded with the unbound
+hint/name RVAs on disk so Windows `ntdll` loads the descriptor, and
+executables whose existing `FirstThunk` tables live in read-only `.rdata`
+without `DataDirectory[12]` (`DIR_IAT`) get `DIR_IAT` populated so Windows
+unprotects `.rdata` while snapping imports.
 `REA_SRR_GAME_DIR=<folder>` runs the test on the owner's SEGA Rally Revo
 exes, read only.
 

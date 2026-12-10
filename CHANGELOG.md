@@ -9,6 +9,24 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+### Fixed
+
+- `rea_launcher::pe::edit::add_import` now populates `DataDirectory[12]`
+  (`IMAGE_DIRECTORY_ENTRY_IAT`) with the span of existing read-only
+  `FirstThunk` arrays when `DIR_IAT` was `(0, 0)`, fixing an immediate
+  `0xC0000005` crash inside Windows 11 `ntdll!LdrpSnapModule` when moving
+  `DIR_IMPORT` out of `.rdata` on executables such as `OutRun2006Tweaks`'s
+  `OR2006C2C.exe` (rea-outrun-2006#7).
+- `rea_launcher::pe::edit::add_import` now writes the unbound hint/name RVAs
+  into a caller-placed `FirstThunk` table (`Some(iat_rva)`) on disk so
+  Windows 10 and 11 `ntdll!LdrpMapAndSnapDependency` does not skip loading
+  `cmrhooks.dll` when `FirstThunk[0]` was zero (rea-colin-mcrae#7,
+  rea-colin-mcrae#14).
+- `rea_dinput` (`rea-launcher-dinput`) now opens `rea_wheel.log` on entry to
+  `DirectInput8Create` before forwarding to the downstream DLL, so early
+  pass-through or downstream failures are recorded when `wheel_log = on`
+  (rea-outrun-2006#7).
+
 ## [0.14.1] - 2026-12-07
 
 ### Fixed

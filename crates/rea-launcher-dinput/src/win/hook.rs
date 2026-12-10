@@ -160,6 +160,7 @@ unsafe extern "system" fn direct_input8_create(
     if original == 0 {
         return hr::GENERIC;
     }
+    let _ = super::config();
     // SAFETY: the function the import held, of this type.
     let original: Create = unsafe { std::mem::transmute::<usize, Create>(original) };
     let mut raw: *mut c_void = std::ptr::null_mut();

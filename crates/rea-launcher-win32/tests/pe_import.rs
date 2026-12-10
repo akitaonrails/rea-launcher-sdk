@@ -66,18 +66,25 @@ fn a_missing_imported_dll_stops_the_program_from_starting() {
 #[test]
 fn an_address_table_in_a_fix_section_is_filled_by_the_loader() {
     // CMR1's layout: a writable code+data section first, the import's
-    // address table inside it.
+    // address table inside it, pre-filled with unbound hint/name RVAs on disk
+    // so Windows ntdll!LdrpMapAndSnapDependency does not skip the descriptor.
     let exe = install("table", |bytes| {
         let (with_fix, fix) =
             edit::add_section(bytes, ".rea", &[0u8; 0x100], edit::SCN_CODE_RWX).unwrap();
-        edit::add_import(
+        let out = edit::add_import(
             &with_fix,
             ".reaimp",
             "d3dx9_35.dll",
             &["rea_native_marker"],
             Some(fix.rva + 0x40),
         )
-        .unwrap()
+        .unwrap();
+        let pe = rea_launcher::pe::Pe::parse(&out).unwrap();
+        let at = pe
+            .va_to_offset(pe.image_base + u64::from(fix.rva + 0x40))
+            .unwrap();
+        assert_ne!(&out[at..at + 4], &[0; 4]);
+        out
     });
     assert_eq!(run(&exe), NATIVE);
 }
