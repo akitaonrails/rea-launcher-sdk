@@ -11,6 +11,17 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ### Fixed
 
+- `rea_launcher_native::feeder`: a pad driving now rumbles with the
+  game's vibration (windowsarcadeloader output 3, at the player's force
+  feedback strength). The input thread sent every game's force to
+  `Devices::force_feedback`, the wheel's haptic path, since the feeder
+  first shipped (v0.10.0); a pad has no constant force, so SDL's haptic
+  refused it and `Device::rumble` was never called. A pad now lets go of
+  the wheel's force feedback and rumbles; a wheel (or any device that is
+  not a pad) keeps the v0.14.0 shaped force feedback, and a pad that was
+  rumbling stops when a wheel or another pad takes over, the game ends or
+  no device drives (rea-launcher-sdk#7). Reaches the TeknoParrot hubs by
+  an SDK bump.
 - `rea_launcher::pe::edit::add_import` now populates `DataDirectory[12]`
   (`IMAGE_DIRECTORY_ENTRY_IAT`) with the span of existing read-only
   `FirstThunk` arrays when `DIR_IAT` was `(0, 0)`, fixing an immediate

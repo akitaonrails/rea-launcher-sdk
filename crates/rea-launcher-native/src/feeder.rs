@@ -397,6 +397,77 @@ impl Drop for InputService {
     }
 }
 
+/// What the feeder's force reaches: the force feedback of the one wheel
+/// open ([`Devices::force_feedback`]) and the motors of a pad
+/// ([`Device::rumble`]). [`Devices`] in the input thread; a recording fake
+/// in the tests.
+trait Actuators {
+    /// Drives the force feedback of the device at `index`.
+    fn force_feedback(&mut self, index: usize, out: &FfbOutput);
+    /// Releases the wheel's force feedback.
+    fn release_force_feedback(&mut self);
+    /// Both motors of the pad at `index` at `strength` (0..1; 0 stops).
+    fn rumble(&mut self, index: usize, strength: f32);
+}
+
+impl Actuators for Devices<'_> {
+    fn force_feedback(&mut self, index: usize, out: &FfbOutput) {
+        Devices::force_feedback(self, index, out);
+    }
+
+    fn release_force_feedback(&mut self) {
+        Devices::release_force_feedback(self);
+    }
+
+    fn rumble(&mut self, index: usize, strength: f32) {
+        if let Some(d) = self.get_mut(index) {
+            d.rumble(strength);
+        }
+    }
+}
+
+/// Sends the game's force to the device driving: a wheel (or any device
+/// that is not a pad) plays it as force feedback, a pad as rumble, as
+/// rea-rad-mobile does. Until v0.14.1 a pad driving got the wheel's path,
+/// which opens SDL's haptic for a constant force a pad doesn't have, so
+/// the game's vibration never reached it (rea-launcher-sdk#7).
+#[derive(Debug, Default)]
+struct Feedback {
+    /// The pad rumbling, to stop when another device drives or the game
+    /// ends.
+    rumbling: Option<usize>,
+}
+
+impl Feedback {
+    /// Plays `out` on device `index`, of kind `kind`.
+    fn play(&mut self, a: &mut impl Actuators, index: usize, kind: Kind, out: &FfbOutput) {
+        if kind == Kind::Pad {
+            if self.rumbling.is_some_and(|p| p != index) {
+                self.stop_rumble(a);
+            }
+            // a pad has no wheel to hold: let go of one held before
+            a.release_force_feedback();
+            a.rumble(index, out.rumble);
+            self.rumbling = Some(index);
+        } else {
+            self.stop_rumble(a);
+            a.force_feedback(index, out);
+        }
+    }
+
+    /// Nothing drives (or the game ended): no force, no rumble.
+    fn stop(&mut self, a: &mut impl Actuators) {
+        a.release_force_feedback();
+        self.stop_rumble(a);
+    }
+
+    fn stop_rumble(&mut self, a: &mut impl Actuators) {
+        if let Some(p) = self.rumbling.take() {
+            a.rumble(p, 0.0);
+        }
+    }
+}
+
 /// A game being fed.
 struct Fed {
     sink: Box<dyn Write + Send>,
@@ -484,6 +555,7 @@ fn run<B: Control + Send>(
     let mut profile: Option<WheelProfile<B>> = None;
     let mut wheel_buttons = WheelButtons::GENERIC;
     let mut fed: Option<Fed> = None;
+    let mut feedback = Feedback::default();
     let mut last = Instant::now();
     while !quit.load(Ordering::SeqCst) {
         loop {
@@ -500,7 +572,7 @@ fn run<B: Control + Send>(
                 }
                 Ok(Command::Detach) => {
                     fed = None;
-                    devices.release_force_feedback();
+                    feedback.stop(&mut devices);
                 }
                 Ok(Command::PadMap(map)) => {
                     if let Ok(map) = map.downcast::<PadMap<B>>() {
@@ -626,10 +698,13 @@ fn run<B: Control + Send>(
             if f.send(&frame, REFRESH).is_err() {
                 // the game is gone: nothing may keep pulling the wheel
                 fed = None;
-                devices.release_force_feedback();
+                feedback.stop(&mut devices);
             } else if let Some(d) = driver {
                 let out = f.force(&frame, list[d].id.vid, list[d].id.pid);
-                devices.force_feedback(d, &out);
+                let kind = list[d].kind;
+                feedback.play(&mut devices, d, kind, &out);
+            } else {
+                feedback.stop(&mut devices);
             }
         }
         if let Ok(mut s) = shared.lock() {
@@ -1040,6 +1115,130 @@ mod tests {
             Shaping::DIRECT_DRIVE
         );
         assert_eq!(Tuning::default().shaping_for(g29.0, g29.1), Shaping::GEARED);
+    }
+
+    /// What reached the devices, in order.
+    #[derive(Debug, Default)]
+    struct Recorder(Vec<String>);
+
+    impl Actuators for Recorder {
+        fn force_feedback(&mut self, index: usize, out: &FfbOutput) {
+            self.0.push(format!(
+                "ffb {index} {:.3} {:.2} {:.2} {:.2}",
+                out.constant, out.damper, out.friction, out.rumble
+            ));
+        }
+        fn release_force_feedback(&mut self) {
+            self.0.push("release".into());
+        }
+        fn rumble(&mut self, index: usize, strength: f32) {
+            self.0.push(format!("rumble {index} {strength:.2}"));
+        }
+    }
+
+    /// rea-launcher-sdk#7: Initial D THE ARCADE's vibration on an XInput
+    /// pad. The game's `out 0 3 …` line reaches the pad driving as rumble
+    /// at the player's strength; the wheel's force feedback is let go and
+    /// never opened on the pad.
+    #[test]
+    fn a_pad_driving_rumbles_with_the_games_vibration() {
+        struct Plain;
+        impl Wire for Plain {
+            fn encode(&mut self, _: &Frame) -> String {
+                String::new()
+            }
+        }
+        let frame = Frame {
+            dt: 0.004,
+            ..Frame::default()
+        };
+        let xbox = (0x045e, 0x028e);
+        let tuning = Tuning {
+            ffb_gain: 0.5,
+            ..Tuning::default()
+        };
+        let mut f = Fed::new(Box::new(io::sink()), Box::new(Plain), tuning);
+        f.output("out 0 3 8000");
+        let out = f.force(&frame, xbox.0, xbox.1);
+        let mut devices = Recorder::default();
+        let mut feedback = Feedback::default();
+        feedback.play(&mut devices, 1, Kind::Pad, &out);
+        f.output("out 0 3 0");
+        let out = f.force(&frame, xbox.0, xbox.1);
+        feedback.play(&mut devices, 1, Kind::Pad, &out);
+        assert_eq!(
+            devices.0,
+            ["release", "rumble 1 0.40", "release", "rumble 1 0.00"]
+        );
+        assert!(
+            !devices.0.iter().any(|c| c.starts_with("ffb")),
+            "no haptic opened on a pad"
+        );
+    }
+
+    /// A wheel keeps the v0.14.0 path: the shaped force goes to its force
+    /// feedback as it was, and a pad that was rumbling is stopped when the
+    /// wheel takes over and when the game ends.
+    #[test]
+    fn a_wheel_driving_keeps_its_shaped_force_feedback_and_stops_the_pad() {
+        let mut devices = Recorder::default();
+        let mut feedback = Feedback::default();
+        feedback.play(
+            &mut devices,
+            2,
+            Kind::Pad,
+            &FfbOutput {
+                rumble: 1.0,
+                ..FfbOutput::default()
+            },
+        );
+        let shaped = FfbOutput {
+            constant: -0.064,
+            damper: 0.05,
+            friction: 0.04,
+            rumble: 0.5,
+        };
+        feedback.play(&mut devices, 0, Kind::Wheel, &shaped);
+        feedback.play(&mut devices, 0, Kind::Wheel, &shaped);
+        feedback.play(&mut devices, 3, Kind::Other, &shaped);
+        feedback.stop(&mut devices);
+        feedback.stop(&mut devices);
+        assert_eq!(
+            devices.0,
+            [
+                "release",
+                "rumble 2 1.00",
+                "rumble 2 0.00",
+                "ffb 0 -0.064 0.05 0.04 0.50",
+                "ffb 0 -0.064 0.05 0.04 0.50",
+                "ffb 3 -0.064 0.05 0.04 0.50",
+                "release",
+                "release",
+            ]
+        );
+
+        // a second pad taking over stops the first one's motors
+        let mut devices = Recorder::default();
+        let mut feedback = Feedback::default();
+        let buzz = FfbOutput {
+            rumble: 0.25,
+            ..FfbOutput::default()
+        };
+        feedback.play(&mut devices, 1, Kind::Pad, &buzz);
+        feedback.play(&mut devices, 4, Kind::Pad, &buzz);
+        feedback.stop(&mut devices);
+        assert_eq!(
+            devices.0,
+            [
+                "release",
+                "rumble 1 0.25",
+                "rumble 1 0.00",
+                "release",
+                "rumble 4 0.25",
+                "release",
+                "rumble 4 0.00",
+            ]
+        );
     }
 
     /// A CSL DD with the pedals in the base, as the hubs hand it to an

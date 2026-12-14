@@ -17,7 +17,7 @@ tested on any host in `policy`.
 | `sdl` | `sdl` | `Sdl` (hints, no video), `Devices` (rescan throttle that keeps plug events, spare interfaces skipped, force feedback of the wheel in use), `Device` (axes, buttons, hat, the pad view of a pad, `nav_bits`, rate-limited `rumble`), `Haptic` (constant + damper + friction, keepalive, revive) |
 | `group` | `group` | A game session's processes as one: `Group::spawn(cmd, &Tag)`, `terminate` (Linux `SIGTERM` to the group, Windows `WM_CLOSE` to the leader's windows), `kill`, `any_left`, `exited`/`wait_exit` (no reaping), `finish` (reap, kill and count the leftovers); Linux `terminate_one`, `members`; Windows `windows` (`Window::hide`/`focus`/`close`), `kill_under`, `Tag::cpus`, `logical_processor_information` |
 | `supervise` | `group` | `run(group, feed, watcher, Options)`: one game run, 10 ms poll, output to the log and a `Watcher`, stop → polite stop → grace → kill, leftovers; `Feed` and `Hold` (input kept open), `Outcome::ended_early` |
-| `feeder` | `feeder` (`sdl` + `group`) | The hubs' input thread: `InputService::start(pad_map, paddles)`, `Command::{Attach, Output, Detach}`, `Wire` (a game's line format; force feedback in `rea_launcher::wal::Ffb`), `Tuning` (strength, and the shaping of the game's forces: `rea_launcher::ffb::Shaping`), `Snapshot` (`nav`: the menu buttons down, for `hub::Input::from_pad`), `find_wheel`; feeds `Feeding` and `Scripted` |
+| `feeder` | `feeder` (`sdl` + `group`) | The hubs' input thread: `InputService::start(pad_map, paddles)`, `Command::{Attach, Output, Detach}`, `Wire` (a game's line format; force feedback in `rea_launcher::wal::Ffb`), `Tuning` (strength, and the shaping of the game's forces: `rea_launcher::ffb::Shaping`), the game's force played on the device driving (a wheel's force feedback, or a pad's rumble), `Snapshot` (`nav`: the menu buttons down, for `hub::Input::from_pad`), `find_wheel`; feeds `Feeding` and `Scripted` |
 | `policy` | always | `Rescan`, `Retry`, `RumbleLimit`, `HapticPolicy`, `effect_params` ("from the west") |
 
 The pure halves live in `rea-launcher`: `wheel` (known wheels,
@@ -156,6 +156,13 @@ assert!(push_right.direction[0] < 0 && push_right.level > 0);
   listed, a stale window handle is left alone.
 
 ## Migration
+
+Unreleased: when a pad drives, the feeder plays the game's vibration
+(`wal` output 3, scaled by `Tuning::ffb_gain`) as the pad's rumble and
+lets go of the wheel's force feedback; until now it went to the wheel's
+haptic path, which a pad can't open, so pads never rumbled. Wheels are
+unchanged. Nothing to do in a hub; verify by feeling a game's vibration on
+a pad (`CHANGELOG.md`, rea-launcher-sdk#7).
 
 Unreleased: `feeder::WheelInfo` has a `path` field (SDL's device path);
 a launcher that builds one itself adds it (`CHANGELOG.md`).
