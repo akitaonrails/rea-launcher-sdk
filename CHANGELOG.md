@@ -9,6 +9,17 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/private-audio.sh` (vendored as `sdk/scripts/private-audio.sh`):
+  source it in a headless game-run harness for a private PipeWire with one
+  null sink. It clears the inherited `PULSE_SERVER`, names the private socket
+  in every `pactl` call, aborts unless `pactl info` reports that socket, and
+  switches off wireplumber's device monitors. A probe that set this up by
+  hand inside the gaming distrobox reached the owner's desktop server and
+  made its null sink the default output (2026-12-14). STANDARDS "Headless by
+  default" now requires it.
+
 ## [0.15.1] - 2026-12-14
 
 ### Added

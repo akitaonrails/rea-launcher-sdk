@@ -629,7 +629,13 @@ an SDK **Migration** item, never be regenerated blindly.
   `DISPLAY`/`WAYLAND_DISPLAY` for Wine runs, switch Wine's crash dialog off
   in a private test prefix (`scripts/wine-test` does both), and run the real
   game in a headless compositor (`gamescope --backend headless`) with a
-  PipeWire null sink. Prefer evidence that needs no eyes: logs, exit codes,
+  private PipeWire null sink from `sdk/scripts/private-audio.sh` (source
+  it; `privaudio_stop` at the end). Never start PipeWire or run a bare
+  `pactl` yourself: a container such as the gaming distrobox inherits the
+  host's `PULSE_SERVER` and shares `/run/user/<uid>`, and a probe's
+  `pactl set-default-sink` muted the owner's desktop three times
+  (2026-12-14). Check the host's sinks and default output are unchanged
+  after a run. Prefer evidence that needs no eyes: logs, exit codes,
   the process table, files written, headless screenshots
   (`gamescope --backend headless` + a capture) the user can look at later.
 - **Visible when it matters — and announced.** Open a window only when the
@@ -652,7 +658,8 @@ an SDK **Migration** item, never be regenerated blindly.
     *inside* it and a supervisor that waits for the actual game process —
     never `timeout` around `distrobox enter`, never a live launcher piped
     into `head`: killing the outer wrapper orphans Wine children;
-  - headless (`gamescope --backend headless`), a private PipeWire null sink,
+  - headless (`gamescope --backend headless`), a private PipeWire null sink
+    (`sdk/scripts/private-audio.sh`, never a hand-started PipeWire),
     a throwaway Wine prefix under `.work/`;
   - record each task-started PID (name, start time, parent, container);
     after the run, check the process table by name **and** by command
