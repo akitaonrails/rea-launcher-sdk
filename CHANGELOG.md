@@ -9,6 +9,13 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+### Fixed
+
+- `rea-play.sh` warns on stderr when `REA_GAMESCOPE_HEADLESS` comes from the
+  environment, where it is ignored: a smoke test that exported it (without
+  setting it, with `REA_TEST=1`, after sourcing) got gamescope's real
+  backend, DRM on a bare session, instead of a headless one.
+
 ## [0.15.0] - 2026-12-14
 
 ### Migration

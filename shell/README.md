@@ -221,7 +221,9 @@ run instead of the `libGLX_nvidia` lookup), `REA_GAMESCOPE_CHECK`,
 not open a window; no PATH wrapper needed). They are honoured only when a test
 sets `REA_TEST=1` after sourcing; like every `REA_*` variable they are
 dropped from the environment at source time, and the inner script receives
-the library's own `REA_TEST` (empty outside tests). `REA_SCREEN` is a
+the library's own `REA_TEST` (empty outside tests). An inherited
+`REA_GAMESCOPE_HEADLESS` gets a warning on stderr, since silently dropping
+it would give a smoke test gamescope's real backend. `REA_SCREEN` is a
 normal setting (Screamer maps `SCREAMER_SCREEN` to it).
 
 ## Hooks (override after sourcing)

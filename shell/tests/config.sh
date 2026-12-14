@@ -57,6 +57,9 @@ echo 0x8086 > "$T/fakesys/class/drm/card0/device/vendor"; echo 1 > "$T/fakesys/c
 echo 0x1002 > "$T/fakesys/class/drm/card1/device/vendor"; echo 8 > "$T/fakesys/class/drm/card1/device/mem_info_vram_total"
 got=$(env REA_TEST=1 REA_SYSFS=$T/fakesys sh -c '. "$1"; REA_APP=t; rea_init; rea_gpu_env' sh "$LIB")
 check "seams from the environment are ignored, REA_TEST included" "$got" "$(sh -c '. "$1"; REA_APP=t; rea_init; rea_gpu_env' sh "$LIB")"
+contains "an inherited headless seam is reported as ignored" \
+  "$(env REA_GAMESCOPE_HEADLESS=1 sh -c '. "$1"' sh "$LIB" 2>&1)" "REA_GAMESCOPE_HEADLESS from the environment is ignored"
+check "no headless note when the seam isn't inherited" "$(sh -c '. "$1"' sh "$LIB" 2>&1)" ""
 got=$(sh -c '. "$1"; REA_APP=t; rea_init; REA_SYSFS=$2; rea_gpu_env' sh "$LIB" "$T/fakesys")
 check "seams are ignored without REA_TEST=1" "$got" "$(sh -c '. "$1"; REA_APP=t; rea_init; rea_gpu_env' sh "$LIB")"
 got=$(sh -c '. "$1"; REA_APP=t; rea_init; REA_TEST=1 REA_SYSFS=$2; rea_gpu_env' sh "$LIB" "$T/fakesys")
