@@ -9,6 +9,14 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+### Added
+
+- `launcher-check` rule `wal-payloads` (an error from v0.15.1): a package
+  allowlist that ships windowsarcadeloader's whole payload or systemprofiles
+  set by wildcard. Microsoft Defender deleted two hubs' Windows zips for it
+  (Trojan:Win32/Suschil!rfn); STANDARDS "Antivirus" now says to ship only
+  the payloads and profiles a hub's games load.
+
 ### Fixed
 
 - `rea-play.sh` warns on stderr when `REA_GAMESCOPE_HEADLESS` comes from the

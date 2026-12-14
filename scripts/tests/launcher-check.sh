@@ -287,6 +287,13 @@ expect "a pinned GitHub release nobody watches (CMR4's Xidi)" warn unwatched-pin
 fresh; rm "$L/.github/workflows/watch-upstream.yml"
 expect "pins without a watch workflow" warn unwatched-pins
 
+fresh; printf 'components/wal/payloads/*\n' >> "$L/packaging/package.allow"
+expect "every windowsarcadeloader payload, on an SDK before v0.15.1" warn wal-payloads
+replace "$L/sdk/VERSION" 'tag=v0.4.0' 'tag=v0.15.1'
+expect "a hub shipping every windowsarcadeloader payload (Defender, initial-d#38, sega#12)" error wal-payloads
+fresh; printf 'components/wal/payloads/wal-loader.exe\ncomponents/wal/systemprofiles/ringedge/*\n' >> "$L/packaging/package.allow"
+run "$L"; printf '%s\n' "$out" | grep -q 'wal-payloads' && bad "named payloads: $out" || ok "payloads and profile trees listed by name pass"
+
 # --- in-game DLLs: built to unwind ------------------------------------------------------------------
 dll_dep() { # a launcher that ships the in-game wheel layer
   printf 'rea-launcher-dinput = { git = "https://github.com/akitaonrails/rea-launcher-sdk", tag = "v0.4.0", default-features = false }\n' >> "$L/Cargo.toml"

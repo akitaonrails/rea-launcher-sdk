@@ -519,6 +519,14 @@ player's Windows, Quiver feedback 2026-11-04):
   get version information too. Rule `exe-resources`.
 - **Not packed or obfuscated**, no network access beyond the pinned
   downloads the player asks for, and the README's SmartScreen sentence.
+- **Ship only the third-party binaries the games load.** A hub that bundles
+  a loader with injectors for many arcade boards (windowsarcadeloader) builds
+  and ships only the payloads and profile trees its own games use, each named
+  in the package allowlist. Dozens of fresh, unsigned injectors in one zip
+  got Initial D 0.7.2 and Sega 0.8.2 deleted by Microsoft Defender as
+  Trojan:Win32/Suschil!rfn (initial-d#38, sega#12). The README tells players
+  how to check the download (SHA-256, `gh attestation verify`). Rule
+  `wal-payloads`.
 - Code signing, when the owner has a certificate, comes on top of these;
   it doesn't replace them.
 
