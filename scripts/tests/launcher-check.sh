@@ -276,6 +276,12 @@ replace "$L/packaging/upstream-watch.txt" 'fixer-' 'fixer-*-*.zip'
 expect "a watch pattern dropping a platform token (Initial D's flycast-win)" error watch-pins
 fresh; replace "$L/packaging/upstream-watch.txt" 'fixer-' 'wrong-prefix-'
 expect "a watch pattern that does not match the pinned asset" error watch-pins
+fresh; replace "$L/packaging/upstream-watch.txt" 'fixer-' 'fixer-1.0.zip'
+expect "a watch pattern naming the pinned version (Wangan's pcsx2x6-v0.2.22)" error watch-pins
+fresh; replace "$L/packaging/upstream-watch.txt" 'fixer-' 'fixer-*.zip skip=*-rc*'
+run "$L"; printf '%s\n' "$out" | grep -q 'watch-pins' && bad "a skip= option is accepted: $out" || ok "a skip= option is accepted"
+fresh; replace "$L/packaging/upstream-watch.txt" 'fixer-' 'fixer- skipp=*-rc*'
+expect "an unknown watch option" error watch-pins
 fresh; printf 'xidi https://github.com/samuelgr/Xidi/releases/download/v4.3.1/Xidi-v4.3.1.zip %064d\n' 0 >> "$L/packaging/third-party.txt"
 expect "a pinned GitHub release nobody watches (CMR4's Xidi)" warn unwatched-pins
 fresh; rm "$L/.github/workflows/watch-upstream.yml"

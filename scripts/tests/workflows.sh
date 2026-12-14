@@ -275,10 +275,18 @@ newer https://github.com/up/newer/releases/download/v1/newer-1.zip $same
 zip https://github.com/up/multi/releases/download/v1/multi-1-windows.zip $same
 first https://github.com/up/multi/releases/download/v1/multi-1-windows.zip $same
 pre https://github.com/up/pre/releases/download/v0.2.22/pre-v0.2.22.zip $same
+rc https://github.com/up/rc/releases/download/11.23/rc-11.23.zip $same
+bug https://github.com/up/bug/releases/download/v1/bug-1.zip $same
+src https://github.com/up/src/releases/download/v1/src-1.zip $same
+opt https://github.com/up/tool/releases/download/v1/tool-1.zip $same
 PINS
 # multi uploads its Linux tarball before the Windows zip both pins are of;
 # pre pins a pre-release (v0.2.22) while /releases/latest returns v0.2.20.
 printf 'tool up/tool tool-\narch up/arch arch-\nnewer up/newer newer-\nzip up/multi multi-*-windows.zip\nfirst up/multi multi-\npre up/pre pre-v0.2.22.zip\n' > "$U/packaging/upstream-watch.txt"
+# rc publishes release candidates as ordinary releases (Kron4ek's Wine
+# 12.0-rc2), bug titles a withdrawn build "bugged" (GE-Proton11-18), src
+# uploads nothing (librashader-v0.12.1).
+printf 'rc up/rc rc- skip=*-rc*\nbug up/bug bug- skip=*-rc* skip=*BUGGED*\nsrc up/src src-\nopt up/tool tool- bogus=1\n' >> "$U/packaging/upstream-watch.txt"
 cat > "$U/bin/gh" <<'FAKE'
 #!/bin/sh
 # gh api <endpoint> [--jq <expr>]
@@ -293,6 +301,12 @@ out=$(
       printf '{"tag_name":"v1","prerelease":false}\n' ;;
     repos/up/pre/releases\?per_page=*)
       printf '[{"tag_name":"v0.2.22","draft":false,"prerelease":true,"assets":[{"name":"pre-v0.2.22.zip","browser_download_url":"https://github.com/up/pre/releases/download/v0.2.22/pre-v0.2.22.zip"}]},{"tag_name":"v0.2.20","draft":false,"prerelease":false,"assets":[{"name":"pre-v0.2.20.zip","browser_download_url":"https://github.com/up/pre/releases/download/v0.2.20/pre-v0.2.20.zip"}]}]\n' ;;
+    repos/up/rc/releases\?per_page=*)
+      printf '[{"tag_name":"12.0-rc2","name":"Wine 12.0-rc2","draft":false,"prerelease":false,"assets":[{"name":"rc-12.0-rc2.zip","browser_download_url":"https://github.com/up/rc/releases/download/12.0-rc2/rc-12.0-rc2.zip"}]},{"tag_name":"11.23","name":"Wine 11.23","draft":false,"prerelease":false,"assets":[{"name":"rc-11.23.zip","browser_download_url":"https://github.com/up/rc/releases/download/11.23/rc-11.23.zip"}]}]\n' ;;
+    repos/up/bug/releases\?per_page=*)
+      printf '[{"tag_name":"v2","name":"v2 Released - bugged, do not use.","draft":false,"prerelease":false,"assets":[{"name":"bug-2.zip","browser_download_url":"https://github.com/up/bug/releases/download/v2/bug-2.zip"}]},{"tag_name":"v1","name":"v1 Released","draft":false,"prerelease":false,"assets":[{"name":"bug-1.zip","browser_download_url":"https://github.com/up/bug/releases/download/v1/bug-1.zip"}]}]\n' ;;
+    repos/up/src/releases/latest)
+      printf '{"tag_name":"v2","assets":[]}\n' ;;
     repos/up/pre/releases/latest)
       printf '{"tag_name":"v0.2.20","assets":[{"name":"pre-v0.2.20.zip","browser_download_url":"https://github.com/up/pre/releases/download/v0.2.20/pre-v0.2.20.zip"}]}\n' ;;
     repos/up/multi/releases/latest)
@@ -308,7 +322,7 @@ cat > "$U/bin/curl" <<FAKE
 #!/bin/sh
 # Every asset is "same" except newer's and multi's Linux tarball.
 while [ \$# -gt 1 ]; do case \$1 in -o) out=\$2; shift ;; esac; shift; done
-case \$1 in *newer*|*linux*) printf 'changed\n' > "\$out" ;; *) cp "$U/asset" "\$out" ;; esac
+case \$1 in *newer*|*linux*|*rc2*|*bug-2*) printf 'changed\n' > "\$out" ;; *) cp "$U/asset" "\$out" ;; esac
 FAKE
 chmod +x "$U/bin/gh" "$U/bin/curl"
 S=$(step upstream-watch.yml "Compare upstream latest with the pins") || exit 1
@@ -327,6 +341,14 @@ grep -q '^first changed.*multi-2-linux.tar.xz' "$r" && ok "upstream watch: a pre
   || bad "upstream watch: prefix: $(cat "$r" "$T/out")"
 grep -q '^pre unchanged (v0.2.22)' "$T/out" && ! grep -q '^pre' "$r" && ok "upstream watch: a pre-release pin compares the newest non-draft release instead of an older /releases/latest" \
   || bad "upstream watch: pre-release pin: $(cat "$r" "$T/out")"
+grep -q '^rc unchanged (11.23)' "$T/out" && ! grep -q '^rc' "$r" && grep -q 'rc: passed over 12.0-rc2' "$U/summary" \
+  && ok "upstream watch: skip= passes over a release candidate by tag" || bad "upstream watch: skip by tag: $(cat "$r" "$U/summary" "$T/out")"
+grep -q '^bug unchanged (v1)' "$T/out" && ! grep -q '^bug' "$r" \
+  && ok "upstream watch: skip= passes over a release by its title, in any case" || bad "upstream watch: skip by title: $(cat "$r" "$T/out")"
+! grep -q '^src' "$r" && grep -q 'src: up/src v2 uploads no files' "$U/summary" \
+  && ok "upstream watch: a release without files is a warning, not an issue" || bad "upstream watch: no files: $(cat "$r" "$U/summary")"
+! grep -q '^opt' "$r" && grep -q "opt: unknown option 'bogus=1'" "$U/summary" \
+  && ok "upstream watch: an unknown option is a warning" || bad "upstream watch: unknown option: $(cat "$r" "$U/summary")"
 
 # Every apt_get retry repairs interrupted dpkg state and leaves Azure after 5m.
 for wf in ci.yml compat.yml launcher-ci.yml; do

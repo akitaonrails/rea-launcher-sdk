@@ -9,6 +9,39 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+### Migration
+
+- **`launcher-check`'s `watch-pins` rule now fails a watch pattern that
+  names the pinned version** (`innoextract-1.9-windows.zip`,
+  `pcsx2x6-v0.2.22-windows-x64-Qt.7z`): it matches nothing once the next
+  version ships, and the watch opens a "no asset matching" issue instead
+  of reporting the update (rea-teknoparrot-wangan-series#16, #17). It also
+  fails an unknown word after the pattern. Who: CMR3, CMR04, CMR2005
+  (innoextract) and Wangan (pcsx2x6) as of 2026-12-14. Do: put a `*` where
+  the version is (`innoextract-*-windows.zip`). Verify:
+  `sdk/scripts/launcher-check` has no `watch-pins` error.
+
+### Added
+
+- `upstream-watch.yml`: a watch list line may end in `skip=GLOB` words
+  (repeatable, `*` wildcards, any case). Releases whose tag or title
+  matches are passed over and the newest other release is compared, so a
+  release candidate published as an ordinary release (Kron4ek's Wine
+  12.0-rc2, rea-teknoparrot-wangan-series#15) or a build its author
+  withdrew in the title (GE-Proton11-18 "bugged, do not use",
+  rea-teknoparrot-initial-d-series#44) no longer opens an issue. The run
+  summary lists the releases passed over. Opt-in: lines without `skip=`
+  behave as before. Needs this SDK version: older watches read the extra
+  word as part of the pattern.
+
+### Changed
+
+- `upstream-watch.yml`: a release that uploads no files at all (a
+  source-only release such as librashader-v0.12.1,
+  rea-teknoparrot-sega-series#11) is a warning in the run summary instead
+  of a "no asset matching" issue; there is nothing to adopt yet. A release
+  with files, none of them matching, still opens the issue.
+
 ## [0.14.2] - 2026-12-14
 
 ### Migration

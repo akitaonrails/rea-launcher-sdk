@@ -12,6 +12,14 @@ name: upstream-watch
 # with * wildcards for releases that upload several files under one prefix
 # (innoextract-*-windows.zip: innoextract uploads its Linux tarball first).
 # The first matching file is compared.
+# Optional words after the asset: skip=GLOB (repeatable) passes over
+# releases whose tag or title matches GLOB (* wildcards, any case), for
+# upstreams that publish release candidates or broken builds as ordinary
+# releases: `skip=*-rc*` (Kron4ek's Wine 12.0-rc2), `skip=*bugged*`
+# (GE-Proton titles a withdrawn build "bugged, do not use"). The newest
+# release not skipped is compared instead.
+# A release that uploads no files at all (librashader-v0.12.1) is a
+# warning, not an issue: there is nothing to adopt yet.
 # Names without a pin, pins that aren't a file the watched repository's
 # releases upload (a commit or tag archive), malformed lines and
 # unreachable repositories are skipped with a warning in the run summary,
@@ -69,7 +77,17 @@ jobs:
           # Skipped entries: a warning annotation and a summary line only.
           skip() { echo "::warning::upstream-watch: $1"; echo "- skipped: $1" >> "$GITHUB_STEP_SUMMARY"; }
           awk '!/^[ \t]*(#|$)/' "$WATCH_LIST" > "$RUNNER_TEMP/watch.txt"
-          while read -r name repo prefix; do
+          while read -r name repo prefix opts; do
+            skips='[]' bad_opt=''
+            set -f   # skip=*-rc* is a pattern for jq, not for the shell
+            for o in ${opts:-}; do
+              case $o in
+                skip=?*) skips=$(printf '%s' "$skips" | jq -c --arg g "${o#skip=}" '. + [$g]') ;;
+                *) bad_opt=$o ;;
+              esac
+            done
+            set +f
+            [ -z "$bad_opt" ] || { skip "$name: unknown option '$bad_opt' (only skip=GLOB)"; continue; }
             case $repo in */*) ;; *) skip "$name: bad repository '$repo'"; continue ;; esac
             case $repo in *[!A-Za-z0-9_./-]*) skip "$name: bad repository '$repo'"; continue ;; esac
             pinned=$(pin_sha "$name" 2>/dev/null) || { skip "$name: no pin in $PINS"; continue; }
@@ -89,13 +107,28 @@ jobs:
             ptag=${purl#"https://github.com/$repo/releases/download/"}
             ptag=${ptag%%/*}
             is_pre=$(gh api "repos/$repo/releases/tags/$ptag" --jq '.prerelease // false' 2>/dev/null || echo false)
-            if [ "$is_pre" = "true" ]; then
+            if [ "$skips" != '[]' ]; then
+              # The newest release whose tag or title matches no skip=GLOB
+              # (and no pre-release unless the pin is one).
+              all=$(gh api "repos/$repo/releases?per_page=30" 2>/dev/null) || all='[]'
+              marked=$(printf '%s' "$all" | jq -c --argjson s "$skips" '
+                ($s | map(ascii_downcase | gsub("(?<c>[.+?^${}()|\\[\\]\\\\])"; "\\\(.c)") | gsub("[*]"; ".*") | "^" + . + "$")) as $res
+                | [.[] | select(.draft == false)
+                   | . as $r | . + {skipped: any($res[]; . as $re | ([$r.tag_name, $r.name][] // "" | ascii_downcase | test($re)))}]' 2>/dev/null) || marked='[]'
+              latest=$(printf '%s' "$marked" | jq -c --arg pre "$is_pre" \
+                '[.[] | select(.skipped | not) | select($pre == "true" or .prerelease == false)][0] // empty')
+              passed=$(printf '%s' "$marked" | jq -r '[.[] | select(.skipped) | .tag_name][:3] | join(", ")')
+              [ -z "$passed" ] || echo "- $name: passed over $passed (skip=)" >> "$GITHUB_STEP_SUMMARY"
+            elif [ "$is_pre" = "true" ]; then
               latest=$(gh api "repos/$repo/releases?per_page=10" --jq '[.[] | select(.draft == false)][0] // empty')
             else
               latest=$(gh api "repos/$repo/releases/latest" 2>/dev/null || gh api "repos/$repo/releases?per_page=10" --jq '[.[] | select(.draft == false)][0] // empty')
             fi
             [ -n "${latest:-}" ] || { skip "$name: cannot read the latest release of $repo"; continue; }
             tag=$(printf '%s' "$latest" | jq -r .tag_name)
+            # Nothing uploaded yet (a source-only release): nothing to adopt.
+            [ "$(printf '%s' "$latest" | jq '.assets | length')" != 0 ] \
+              || { skip "$name: $repo $tag uploads no files, so there is nothing to compare yet"; continue; }
             # A pattern without * is a prefix; * matches anything, every
             # other character only itself.
             url=$(printf '%s' "$latest" | jq -r --arg p "$prefix" '

@@ -191,8 +191,8 @@ rule() {
       WHY='launcher-release takes the release notes from the CHANGELOG section of the tag. notes: generate replaces them with GitHub'"'"'s commit list, and CMR4 v0.4.0 went out with only a "Full Changelog" link.'
       FIX='remove notes: generate from the launcher-release call in build.yml; keep a "## [X.Y.Z]" CHANGELOG section per release' ;;
     watch-pins) SEV=error
-      WHY='The weekly upstream watch compares the checksum of the first release asset matching the pattern with the pin. A pin of a commit or tag archive never matches (CMR3'"'"'s vkBasalt 0.3.2.10), and a pattern that omits the pinned file'"'"'s platform or architecture token matches another platform'"'"'s upload first (CMR4'"'"'s innoextract matched Linux, Initial D'"'"'s flycast-win matched macOS).'
-      FIX='pin the file the release uploads (https://github.com/OWNER/REPO/releases/download/TAG/FILE) and give packaging/upstream-watch.txt a pattern that matches the pinned filename while keeping its platform/architecture tokens (e.g. innoextract-*-windows.zip, flycast-win64-*.zip)' ;;
+      WHY='The weekly upstream watch compares the checksum of the first release asset matching the pattern with the pin. A pin of a commit or tag archive never matches (CMR3'"'"'s vkBasalt 0.3.2.10), a pattern that omits the pinned file'"'"'s platform or architecture token matches another platform'"'"'s upload first (CMR4'"'"'s innoextract matched Linux, Initial D'"'"'s flycast-win matched macOS), and a pattern that names the pinned version matches nothing once the next version ships (Wangan'"'"'s pcsx2x6-v0.2.22).'
+      FIX='pin the file the release uploads (https://github.com/OWNER/REPO/releases/download/TAG/FILE) and give packaging/upstream-watch.txt a pattern that matches the pinned filename while keeping its platform/architecture tokens and leaving out its version (e.g. innoextract-*-windows.zip, flycast-win64-*.zip)' ;;
     unwatched-pins) SEV=warn
       WHY='A pinned component nobody watches falls behind silently: CMR4 still bundles Xidi 4.3.1 while Xidi 5 changed its files and settings, and only CMR3, which runs the watch, heard of it.'
       FIX='add the component to packaging/upstream-watch.txt (name owner/repo asset, where asset is a prefix or a * pattern) and call the SDK upstream-watch.yml from .github/workflows/watch-upstream.yml (templates/launcher has both)' ;;
@@ -752,8 +752,13 @@ for f in $WATCH_PINS packaging/third-party.txt packaging/*.pins; do [ -f "$f" ] 
 SELF=$(git config --get remote.origin.url 2>/dev/null | sed -n 's|.*github\.com[:/]\([^/]*/[^/]*\)$|\1|p' | sed 's/\.git$//')
 : > "$T/watched"
 if [ -n "$WATCH_LIST" ] && [ -f "$WATCH_LIST" ]; then
-  awk '{ sub(/\r$/, "") } !/^[ \t]*(#|$)/ { print FNR, $1, $2, $3 }' "$WATCH_LIST" > "$T/watched"
-  while read -r n name repo pat; do
+  awk '{ sub(/\r$/, "") } !/^[ \t]*(#|$)/ { o = ""; for (i = 4; i <= NF; i++) o = o " " $i; print FNR, $1, $2, $3 o }' "$WATCH_LIST" > "$T/watched"
+  while read -r n name repo pat opts; do
+    set -f
+    for o in ${opts:-}; do
+      case $o in skip=?*) ;; *) emit watch-pins "$WATCH_LIST:$n" "$name: unknown option '$o' (the watch only knows skip=GLOB)" ;; esac
+    done
+    set +f
     pin=$(awk -v n="$name" '{ sub(/\r$/, "") } $1 == n { print FNR, $2; exit }' "$WATCH_PINS" 2>/dev/null)
     if [ -z "$pin" ]; then
       emit watch-pins "$WATCH_LIST:$n" "$name has no pin in $WATCH_PINS"
@@ -791,6 +796,15 @@ if [ -n "$WATCH_LIST" ] && [ -f "$WATCH_LIST" ]; then
     }')
     if [ -n "$pat_issue" ]; then
       emit watch-pins "$WATCH_LIST:$n" "$name: $pat_issue"
+    fi
+    # A pattern that names the pinned version stops matching the day a new
+    # version ships (Wangan's pcsx2x6-v0.2.22-..., v0.3.0 on 2026-12-12).
+    ptag=${purl#"https://github.com/$repo/releases/download/"}
+    ver=$(printf '%s\n' "${ptag%%/*}" | sed -n 's/^[^0-9]*\([0-9][0-9]*\([.-][0-9][0-9]*\)\{1,\}\).*/\1/p')
+    if [ -n "$ver" ]; then
+      case $pat in
+        *"$ver"*) emit watch-pins "$WATCH_LIST:$n" "$name: pattern '$pat' names the pinned version $ver, so it matches nothing once a new version ships; put a * in its place" ;;
+      esac
     fi
   done < "$T/watched"
 elif [ -n "$WATCH_WF" ]; then

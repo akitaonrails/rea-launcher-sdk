@@ -293,9 +293,24 @@ only job with `id-token`/`attestations` write) and `release`
 uploads release files (Screamer's Windows and source archives) only needs
 an artifact name matching the pattern and a place in `needs:`.
 
-A scheduled pin watch (as CMR3's). Names without a pin and unreachable
-repositories are warnings in the run summary; only a changed checksum (or a
-missing or undownloadable asset) opens an issue:
+A scheduled pin watch (as CMR3's). Names without a pin, unreachable
+repositories and releases that upload no files yet are warnings in the run
+summary; only a changed checksum (or a missing or undownloadable asset)
+opens an issue.
+
+Watch list lines are `name owner/repo asset [skip=GLOB…]`. The asset is a
+prefix or a `*` pattern; leave the version out of it
+(`pcsx2x6-*-windows-x64-Qt.7z`, not `pcsx2x6-v0.2.22-…`: `launcher-check`
+flags a pattern that names the pinned version). `skip=GLOB` (repeatable,
+`*` wildcards, any case) passes over releases whose tag or title matches,
+for upstreams that publish release candidates or withdrawn builds as
+ordinary releases; the newest release not skipped is compared:
+
+```text
+wine Kron4ek/Wine-Builds wine-*-amd64-wow64.tar.xz skip=*-rc*
+runner GloriousEggroll/proton-ge-custom GE-Proton*-x86_64.tar.gz skip=*bugged*
+```
+
 
 ```yaml
 on:
