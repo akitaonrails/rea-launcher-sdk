@@ -446,7 +446,9 @@ pub fn add_import(
     // unprotecting .rdata (rea-outrun-2006#7).
     let (old_rva, _) = layout.dir(bytes, DIR_IMPORT)?;
     let bound_dir = layout.dir(bytes, DIR_BOUND_IMPORT)?.0 != 0;
-    let missing_iat_dir = layout.dir(bytes, DIR_IAT)? == (0, 0);
+    // The loader takes the directory as absent when its address is 0,
+    // whatever its size says (RtlImageDirectoryEntryToData).
+    let missing_iat_dir = layout.dir(bytes, DIR_IAT)?.0 == 0;
     let mut readonly_iats: Vec<(usize, u32, u32)> = Vec::new();
     let mut descriptors: Vec<[u8; 20]> = Vec::new();
     if old_rva != 0 {
@@ -779,15 +781,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn readonly_existing_iat_declares_iat_directory_when_missing() {
-        // OutRun2006Tweaks' OR2006C2C.exe keeps both its import descriptors
-        // and its FirstThunk arrays inside read-only .rdata, with
-        // DataDirectory[12] (DIR_IAT) left at (0, 0). Moving DIR_IMPORT to
-        // the new section without declaring DIR_IAT made Windows 11
-        // ntdll!LdrpPrepareImportAddressTableForSnap leave .rdata read-only
-        // and fault with 0xC0000005 on the first snapped thunk
-        // (rea-outrun-2006#7).
+    /// OR2006C2C.exe's layout: the descriptors and both address tables
+    /// (KERNEL32.dll!ExitProcess at 0x2080, USER32.dll!GetFocus at 0x2088)
+    /// in read-only `.rdata`, no IAT directory; `more` sections after it.
+    fn readonly_thunks(more: &[(&str, u32, &[u8], u32)]) -> Vec<u8> {
         let mut rdata = vec![0u8; 0xc0];
         // Descriptor 0: KERNEL32.dll!ExitProcess, FirstThunk at 0x2080..0x2088.
         put_u32(&mut rdata, 0, 0x2040);
@@ -806,17 +803,27 @@ mod tests {
         rdata[0x92..0x92 + 8].copy_from_slice(b"GetFocus");
         rdata[0xa0..0xa0 + 10].copy_from_slice(b"USER32.dll");
 
-        let mut bytes = image(
-            Format::Pe32,
-            0x40_0000,
-            &[
-                (".text", 0x1000, &[0xc3], CODE),
-                (".rdata", 0x2000, &rdata, DATA),
-            ],
-        );
+        let mut sections: Vec<(&str, u32, &[u8], u32)> = vec![
+            (".text", 0x1000, &[0xc3], CODE),
+            (".rdata", 0x2000, &rdata, DATA),
+        ];
+        sections.extend_from_slice(more);
+        let mut bytes = image(Format::Pe32, 0x40_0000, &sections);
         let layout = Layout::read(&bytes).unwrap();
         layout.set_dir(&mut bytes, DIR_IMPORT, 0x2000, 60);
-        let bytes = roomy(bytes);
+        roomy(bytes)
+    }
+
+    #[test]
+    fn readonly_existing_iat_declares_iat_directory_when_missing() {
+        // OutRun2006Tweaks' OR2006C2C.exe keeps both its import descriptors
+        // and its FirstThunk arrays inside read-only .rdata, with
+        // DataDirectory[12] (DIR_IAT) left at (0, 0). Moving DIR_IMPORT to
+        // the new section without declaring DIR_IAT made Windows 11
+        // ntdll!LdrpPrepareImportAddressTableForSnap leave .rdata read-only
+        // and fault with 0xC0000005 on the first snapped thunk
+        // (rea-outrun-2006#7).
+        let bytes = readonly_thunks(&[]);
         assert_eq!(
             Layout::read(&bytes).unwrap().dir(&bytes, 12).unwrap(),
             (0, 0)
@@ -849,6 +856,103 @@ mod tests {
             Layout::read(&out_rw).unwrap().dir(&out_rw, 12).unwrap(),
             (0, 0)
         );
+    }
+
+    /// A section's characteristics, by name.
+    fn flags(bytes: &[u8], name: &str) -> u32 {
+        Pe::parse(bytes)
+            .unwrap()
+            .section(name)
+            .unwrap()
+            .characteristics
+    }
+
+    /// The loader reads the IAT directory as absent when its address is 0,
+    /// whatever its size (RtlImageDirectoryEntryToData): the read-only
+    /// tables are declared then too.
+    #[test]
+    fn an_iat_directory_without_an_address_counts_as_missing() {
+        let mut bytes = readonly_thunks(&[]);
+        let layout = Layout::read(&bytes).unwrap();
+        layout.set_dir(&mut bytes, DIR_IAT, 0, 0x10);
+        let out = add_import(&bytes, ".readi", "rea_dinput.dll", &["load"], None).unwrap();
+        assert_eq!(
+            Layout::read(&out).unwrap().dir(&out, DIR_IAT).unwrap(),
+            (0x2080, 0x10)
+        );
+    }
+
+    /// The usual linker output: an IAT directory already declared. Nothing
+    /// about it changes, nor any section's protection.
+    #[test]
+    fn a_declared_iat_directory_and_the_sections_stay_as_they_were() {
+        let mut bytes = readonly_thunks(&[]);
+        let layout = Layout::read(&bytes).unwrap();
+        layout.set_dir(&mut bytes, DIR_IAT, 0x2080, 0x40);
+        let out = add_import(&bytes, ".readi", "rea_dinput.dll", &["load"], None).unwrap();
+        assert_eq!(
+            Layout::read(&out).unwrap().dir(&out, DIR_IAT).unwrap(),
+            (0x2080, 0x40)
+        );
+        for name in [".text", ".rdata"] {
+            assert_eq!(flags(&out, name), flags(&bytes, name), "{name}");
+        }
+    }
+
+    /// Read-only address tables in two sections can't share one IAT
+    /// directory range worth declaring: both sections become writable
+    /// instead, and the directory stays empty.
+    #[test]
+    fn readonly_tables_in_two_sections_make_both_writable() {
+        let mut idata = vec![0u8; 0x10];
+        put_u32(&mut idata, 0, 0x2090);
+        let mut bytes = readonly_thunks(&[(".idata", 0x3000, &idata, DATA)]);
+        // USER32's FirstThunk moves to .idata.
+        let pe = Pe::parse(&bytes).unwrap();
+        let at = pe.va_to_offset(0x40_2000 + 36).unwrap();
+        put_u32(&mut bytes, at, 0x3000);
+        let out = add_import(&bytes, ".readi", "rea_dinput.dll", &["load"], None).unwrap();
+        assert_eq!(
+            Layout::read(&out).unwrap().dir(&out, DIR_IAT).unwrap(),
+            (0, 0)
+        );
+        assert_eq!(flags(&out, ".rdata"), DATA | SCN_WRITE);
+        assert_eq!(flags(&out, ".idata"), DATA | SCN_WRITE);
+        assert_eq!(flags(&out, ".text"), CODE, "no address table there");
+    }
+
+    /// A caller-placed address table holds exactly the name table's
+    /// entries on disk (what the PE format says an unbound IAT holds), in
+    /// 8-byte slots on PE32+.
+    #[test]
+    fn a_caller_placed_table_starts_as_a_copy_of_the_name_table() {
+        for format in [Format::Pe32, Format::Pe32Plus] {
+            let bytes = with_imports(format);
+            let (bytes, fix) = add_section(&bytes, ".rea", &[0xee; 0x100], SCN_CODE_RWX).unwrap();
+            let table = fix.rva + 0x40;
+            let out =
+                add_import(&bytes, ".reaimp", "cmrhooks.dll", &["a", "bb"], Some(table)).unwrap();
+            let layout = Layout::read(&out).unwrap();
+            let pe = Pe::parse(&out).unwrap();
+            let offset = |rva: u32| pe.va_to_offset(pe.image_base + u64::from(rva)).unwrap();
+            let (dir, _) = layout.dir(&out, DIR_IMPORT).unwrap();
+            let names = u32_at(&out, offset(dir) + 20, "names").unwrap();
+            assert_eq!(u32_at(&out, offset(dir) + 36, "first").unwrap(), table);
+            let thunk = layout.thunk();
+            let (names, slots) = (offset(names), offset(table));
+            for k in 0..2 {
+                assert_eq!(
+                    out[slots + k * thunk..slots + (k + 1) * thunk],
+                    out[names + k * thunk..names + (k + 1) * thunk],
+                    "{format:?} slot {k}"
+                );
+            }
+            assert_eq!(
+                out[slots + 2 * thunk],
+                0xee,
+                "{format:?}: the fix's bytes after the table stay"
+            );
+        }
     }
 
     #[test]

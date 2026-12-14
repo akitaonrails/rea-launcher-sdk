@@ -33,10 +33,21 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   Windows 10 and 11 `ntdll!LdrpMapAndSnapDependency` does not skip loading
   `cmrhooks.dll` when `FirstThunk[0]` was zero (rea-colin-mcrae#7,
   rea-colin-mcrae#14).
+- `add_import` takes `DataDirectory[12]` as missing whenever its address
+  is 0, as the loader does (`RtlImageDirectoryEntryToData` ignores the
+  size), so a directory of `(0, size)` no longer hides read-only address
+  tables. Tests now also cover an IAT directory the linker declared (kept,
+  no section flag changed), read-only tables in two sections (both made
+  writable), and a caller-placed table holding exactly the name table's
+  entries on PE32 and PE32+. A caller-placed table must now lie in its
+  section's file bytes (it is written on disk); one in the zero-filled
+  tail past `SizeOfRawData` is refused with `EditError::Outside`.
 - `rea_dinput` (`rea-launcher-dinput`) now opens `rea_wheel.log` on entry to
   `DirectInput8Create` before forwarding to the downstream DLL, so early
   pass-through or downstream failures are recorded when `wheel_log = on`
-  (rea-outrun-2006#7).
+  (rea-outrun-2006#7). A Wine test (`a_passed_through_create_is_logged`) checks
+  that a game asking for `IDirectInput8W` gets a log saying it was passed
+  through.
 
 ## [0.14.1] - 2026-12-07
 

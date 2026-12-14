@@ -29,7 +29,9 @@
 //! - `wait:<ms>`.
 //!
 //! With `REA_WHEEL_GAME_LOAD=<file>` it first loads that DLL itself, as
-//! an ASI loader would (the layer shipped as `rea_dinput.asi`).
+//! an ASI loader would (the layer shipped as `rea_dinput.asi`). With the
+//! first step `wide` it asks for `IDirectInput8W` (which the layer passes
+//! through), prints `create=` and stops.
 
 #[cfg(windows)]
 fn main() {
@@ -75,6 +77,8 @@ mod game {
 
     /// `IID_IDirectInput8A`.
     const IID_DIRECTINPUT8A: GUID = GUID::from_u128(0xbf798030_483a_4da2_aa99_5d64ed369700);
+    /// `IID_IDirectInput8W`.
+    const IID_DIRECTINPUT8W: GUID = GUID::from_u128(0xbf798031_483a_4da2_aa99_5d64ed369700);
 
     /// Method `n` of a COM object, as a function of type `F`.
     ///
@@ -230,6 +234,7 @@ mod game {
             pedals_only(&steps[1..]);
             return;
         }
+        let wide = steps.first().map(String::as_str) == Some("wide");
         let window = hidden_window();
         let mut di: This = null_mut();
         // SAFETY: the game's DirectInput8Create, through its import table.
@@ -237,13 +242,17 @@ mod game {
             DirectInput8Create(
                 GetModuleHandleW(null()),
                 0x0800,
-                &IID_DIRECTINPUT8A,
+                if wide {
+                    &IID_DIRECTINPUT8W
+                } else {
+                    &IID_DIRECTINPUT8A
+                },
                 &mut di,
                 null_mut(),
             )
         };
         println!("create={code:#x}");
-        if code < 0 || di.is_null() {
+        if code < 0 || di.is_null() || wide {
             return;
         }
         println!("wrapped={}", module_of(di));

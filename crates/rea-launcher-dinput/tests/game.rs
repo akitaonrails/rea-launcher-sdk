@@ -921,6 +921,28 @@ fn the_log_says_what_happened_when_asked() {
     assert!(!quiet.dir.join(rea_dinput::log::FILE).exists());
 }
 
+/// A game that asks for `IDirectInput8W` is passed through, and with
+/// `log = on` the log says so: the layer reads its settings (and opens the
+/// log) as `DirectInput8Create` is called, not only when it wraps (9cef76d,
+/// rea-outrun-2006#7).
+#[test]
+fn a_passed_through_create_is_logged() {
+    let r = run(
+        "wide",
+        Some(&format!("{FAKE_WHEEL}log = on\n")),
+        false,
+        &[],
+        &["wide"],
+    );
+    assert_eq!(r.value("create"), Some("0x0"), "{:?}", r.lines);
+    let log = std::fs::read_to_string(r.dir.join(rea_dinput::log::FILE)).unwrap();
+    assert!(log.contains("mode auto"), "{log}");
+    assert!(
+        log.contains("DirectInput8Create 0x800: passed through (0x0)"),
+        "{log}"
+    );
+}
+
 #[test]
 fn the_layer_works_loaded_late_as_an_asi_plugin() {
     let r = run_as(
