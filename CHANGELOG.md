@@ -9,6 +9,8 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-14
+
 ### Added
 
 - `launcher-check` rule `wal-payloads` (an error from v0.15.1): a package
@@ -2044,6 +2046,7 @@ and OutRun 2006, each piece the reviewed best version across them
   `upstream-watch.yml`; `scripts/sdk-sync` to vendor and drift-check the
   shell and packaging files; `templates/deny.toml`.
 
+[0.15.1]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.14.2...v0.15.0
 [0.14.2]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.14.0...v0.14.1
