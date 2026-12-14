@@ -9,6 +9,19 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-14
+
+### Migration
+
+- A launcher that compares a digest of an exe patched by
+  `rea_launcher::pe::edit::add_import` (directly or through
+  `rea-launcher-dinput` / `rea-launcher-close-hook`) sees new bytes: the
+  caller-placed `FirstThunk` table is now seeded on disk and a missing IAT
+  directory is filled in. A caller-placed table in a section's zero-filled
+  tail past `SizeOfRawData` is now refused with `EditError::Outside`.
+- Hubs that drive with a pad now send the game's vibration to the pad's
+  rumble instead of the haptic device; nothing to change in the launcher.
+
 ### Fixed
 
 - `rea_launcher_native::feeder`: a pad driving now rumbles with the
@@ -1981,6 +1994,7 @@ and OutRun 2006, each piece the reviewed best version across them
   `upstream-watch.yml`; `scripts/sdk-sync` to vendor and drift-check the
   shell and packaging files; `templates/deny.toml`.
 
+[0.14.2]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.12.10...v0.13.0
