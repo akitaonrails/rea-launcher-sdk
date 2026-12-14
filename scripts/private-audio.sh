@@ -21,12 +21,13 @@ mkdir -p "$REA_PA_RT/cfg/wireplumber/wireplumber.conf.d"
 cat > "$REA_PA_RT/cfg/wireplumber/wireplumber.conf.d/90-no-devices.conf" <<'C'
 wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled, monitor.bluez-midi = disabled, monitor.libcamera = disabled, monitor.v4l2 = disabled } }
 C
-_pa_env() { env XDG_RUNTIME_DIR="$REA_PA_RT" XDG_CONFIG_HOME="$REA_PA_RT/cfg" DBUS_SESSION_BUS_ADDRESS=disabled: "$@"; }
-_pa_env setsid pipewire >"$REA_PA_RT/pw.log" 2>&1 & REA_PA_P1=$!
+# Each server is started directly (no wrapper function or setsid, which would
+# fork), so $! is the server itself and privaudio_stop ends it.
+env XDG_RUNTIME_DIR="$REA_PA_RT" XDG_CONFIG_HOME="$REA_PA_RT/cfg" DBUS_SESSION_BUS_ADDRESS=disabled: pipewire >"$REA_PA_RT/pw.log" 2>&1 & REA_PA_P1=$!
 sleep 0.7
-_pa_env setsid wireplumber >"$REA_PA_RT/wp.log" 2>&1 & REA_PA_P2=$!
+env XDG_RUNTIME_DIR="$REA_PA_RT" XDG_CONFIG_HOME="$REA_PA_RT/cfg" DBUS_SESSION_BUS_ADDRESS=disabled: wireplumber >"$REA_PA_RT/wp.log" 2>&1 & REA_PA_P2=$!
 sleep 0.7
-_pa_env setsid pipewire-pulse >"$REA_PA_RT/pp.log" 2>&1 & REA_PA_P3=$!
+env XDG_RUNTIME_DIR="$REA_PA_RT" XDG_CONFIG_HOME="$REA_PA_RT/cfg" DBUS_SESSION_BUS_ADDRESS=disabled: pipewire-pulse >"$REA_PA_RT/pp.log" 2>&1 & REA_PA_P3=$!
 export PULSE_SERVER="unix:$REA_PA_RT/pulse/native"
 privaudio_stop() {
   kill "$REA_PA_P3" "$REA_PA_P2" "$REA_PA_P1" 2>/dev/null
