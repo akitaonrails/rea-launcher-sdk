@@ -1,6 +1,6 @@
-//! Wheels, pedals and pads through SDL2's joystick, game-controller and
-//! haptic APIs (DirectInput/XInput on Windows, evdev on Linux). From
-//! rea-rad-mobile `input/{sdl,haptic}.rs`, with three fixes:
+//! Wheels, pedals and pads through SDL3's joystick, gamepad, HIDAPI and
+//! haptic APIs (DirectInput/XInput/HIDAPI on Windows, evdev/HIDAPI on Linux).
+//! From rea-rad-mobile `input/{sdl,haptic}.rs`, with three fixes:
 //! a pad from a wheel vendor keeps its pad view ([`wheel::classify`]), a
 //! plug event inside the rescan throttle is not lost, and a device that
 //! refuses force feedback is not reopened every tick.
@@ -30,7 +30,7 @@ mod haptic;
 pub use crate::policy::{EffectKind, EffectParams, HapticPolicy, effect_params};
 pub use haptic::Haptic;
 
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_int};
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,7 +40,7 @@ use rea_launcher::ffb::FfbOutput;
 use rea_launcher::wheel::{
     self, DeviceFacts, DeviceId, DeviceShape, DeviceState, Kind, PadState, pad_map,
 };
-use sdl2::sys;
+use sdl3_sys::everything as sys;
 
 use crate::policy::{
     RESCAN_EVERY, RUMBLE_EVERY, RUMBLE_HOLD_MS, Rescan, Retry, RumbleLimit, rumble_level,
@@ -50,12 +50,10 @@ use crate::policy::{
 /// - background events: the emulator's window has the focus while the
 ///   launcher reads the wheel;
 /// - no RawInput on Windows (DirectInput carries wheels and their force
-///   feedback);
+///   feedback, while HIDAPI handles modern controllers such as the Switch 2
+///   Pro Controller);
 /// - no signal handlers: SDL would turn SIGINT/SIGTERM into a quit event
 ///   nobody reads.
-///
-/// rea-rad-mobile also set `SDL_JOYSTICK_HIDAPI_WHEELS`, which no SDL2
-/// release defines (it did nothing); it is left out.
 pub const HINTS: [(&str, &str); 3] = [
     ("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1"),
     ("SDL_JOYSTICK_RAWINPUT", "0"),
@@ -64,7 +62,7 @@ pub const HINTS: [(&str, &str); 3] = [
 
 static INITIALISED: AtomicBool = AtomicBool::new(false);
 
-/// SDL with the joystick, game-controller, haptic and event subsystems,
+/// SDL with the joystick, gamepad, haptic and event subsystems,
 /// no video. One at a time per process; dropping it shuts SDL down.
 pub struct Sdl {
     /// Not `Send`/`Sync`: SDL's input lives on one thread.
@@ -85,11 +83,11 @@ impl Sdl {
                 unsafe { sys::SDL_SetHint(k.as_ptr(), v.as_ptr()) };
             }
             let flags = sys::SDL_INIT_JOYSTICK
-                | sys::SDL_INIT_GAMECONTROLLER
+                | sys::SDL_INIT_GAMEPAD
                 | sys::SDL_INIT_HAPTIC
                 | sys::SDL_INIT_EVENTS;
-            // SAFETY: a plain init call.
-            if unsafe { sys::SDL_Init(flags) } != 0 {
+            // SAFETY: a plain init call; SDL3 returns true on success.
+            if !unsafe { sys::SDL_Init(flags) } {
                 return Err(format!("SDL_Init: {}", error()));
             }
             Ok(())
@@ -105,10 +103,24 @@ impl Sdl {
         }
     }
 
-    /// How many joysticks SDL sees.
-    fn device_count(&self) -> usize {
-        // SAFETY: SDL is started (self exists).
-        unsafe { sys::SDL_NumJoysticks().max(0) as usize }
+    /// The joystick instance ids SDL sees now.
+    fn joystick_ids(&self) -> Vec<sys::SDL_JoystickID> {
+        let mut count: c_int = 0;
+        // SAFETY: SDL is started (self exists); the returned array is freed
+        // with SDL_free before returning.
+        unsafe {
+            let ptr = sys::SDL_GetJoysticks(&mut count);
+            if ptr.is_null() {
+                return Vec::new();
+            }
+            let ids = if count > 0 {
+                std::slice::from_raw_parts(ptr, count as usize).to_vec()
+            } else {
+                Vec::new()
+            };
+            sys::SDL_free(ptr.cast());
+            ids
+        }
     }
 
     /// Handles pending events and refreshes every device's state; true
@@ -119,16 +131,14 @@ impl Sdl {
         unsafe {
             sys::SDL_PumpEvents();
             let mut ev = std::mem::zeroed::<sys::SDL_Event>();
-            while sys::SDL_PollEvent(&mut ev) != 0 {
-                let t = ev.type_;
-                if t == sys::SDL_EventType::SDL_JOYDEVICEADDED as u32
-                    || t == sys::SDL_EventType::SDL_JOYDEVICEREMOVED as u32
-                {
+            while sys::SDL_PollEvent(&mut ev) {
+                let t = ev.r#type;
+                if t == sys::SDL_EVENT_JOYSTICK_ADDED.0 || t == sys::SDL_EVENT_JOYSTICK_REMOVED.0 {
                     changed = true;
                 }
             }
-            sys::SDL_JoystickUpdate();
-            sys::SDL_GameControllerUpdate();
+            sys::SDL_UpdateJoysticks();
+            sys::SDL_UpdateGamepads();
         }
         changed
     }
@@ -145,8 +155,7 @@ impl Drop for Sdl {
 
 /// SDL's last error message.
 pub fn error() -> String {
-    // SAFETY: SDL_GetError returns a valid C string.
-    cstr(unsafe { sys::SDL_GetError() })
+    cstr(sys::SDL_GetError())
 }
 
 fn cstr(p: *const c_char) -> String {
@@ -158,12 +167,12 @@ fn cstr(p: *const c_char) -> String {
     }
 }
 
-/// An opened joystick, and its game-controller view when it is a pad.
+/// An opened joystick, and its gamepad view when it is a pad.
 pub struct Device {
     joy: NonNull<sys::SDL_Joystick>,
-    controller: Option<NonNull<sys::_SDL_GameController>>,
+    controller: Option<NonNull<sys::SDL_Gamepad>>,
     rumble: RumbleLimit,
-    pub instance: i32,
+    pub instance: u32,
     pub id: DeviceId,
     /// The OS device path: tells two collections of one wheel apart.
     pub path: String,
@@ -173,69 +182,65 @@ pub struct Device {
     /// The axes when SDL opened it (pedals at rest).
     pub initial: DeviceState,
     pub state: DeviceState,
-    /// The game-controller view of a pad.
+    /// The gamepad view of a pad.
     pub pad: Option<PadState>,
     /// The first hat, (x, y) each −1, 0 or 1, y down.
     pub hat: (i8, i8),
 }
 
 impl Device {
-    /// Opens joystick `index` (0..device count).
-    fn open(index: usize) -> Option<Device> {
-        let index = index as i32;
-        // SAFETY: SDL is started (Devices borrows Sdl); index is in range
-        // and every null is handled.
+    /// Opens joystick `jid`.
+    fn open(jid: sys::SDL_JoystickID) -> Option<Device> {
+        // SAFETY: SDL is started (Devices borrows Sdl) and every null is handled.
         unsafe {
-            let joy = NonNull::new(sys::SDL_JoystickOpen(index))?;
+            let joy = NonNull::new(sys::SDL_OpenJoystick(jid))?;
             let j = joy.as_ptr();
             let mut guid = [0 as c_char; 64];
-            sys::SDL_JoystickGetGUIDString(
-                sys::SDL_JoystickGetGUID(j),
+            sys::SDL_GUIDToString(
+                sys::SDL_GetJoystickGUID(j),
                 guid.as_mut_ptr(),
                 guid.len() as i32,
             );
             let id = DeviceId {
-                name: cstr(sys::SDL_JoystickName(j)),
-                vid: sys::SDL_JoystickGetVendor(j),
-                pid: sys::SDL_JoystickGetProduct(j),
+                name: cstr(sys::SDL_GetJoystickName(j)),
+                vid: sys::SDL_GetJoystickVendor(j),
+                pid: sys::SDL_GetJoystickProduct(j),
                 guid: cstr(guid.as_ptr()),
             };
-            let axes = sys::SDL_JoystickNumAxes(j).max(0);
+            let axes = sys::SDL_GetNumJoystickAxes(j).max(0);
             let kind = wheel::classify(&DeviceFacts {
                 vid: id.vid,
                 pid: id.pid,
-                sdl_wheel_type: sys::SDL_JoystickGetType(j)
-                    == sys::SDL_JoystickType::SDL_JOYSTICK_TYPE_WHEEL,
-                game_controller: sys::SDL_IsGameController(index) == sys::SDL_bool::SDL_TRUE,
+                sdl_wheel_type: sys::SDL_GetJoystickType(j) == sys::SDL_JOYSTICK_TYPE_WHEEL,
+                game_controller: sys::SDL_IsGamepad(jid),
                 axes: axes as usize,
             });
             let controller = if kind == Kind::Pad {
-                NonNull::new(sys::SDL_GameControllerOpen(index))
+                NonNull::new(sys::SDL_OpenGamepad(jid))
             } else {
                 None
             };
             let mut initial = DeviceState {
                 axes: Vec::with_capacity(axes as usize),
-                buttons: vec![false; sys::SDL_JoystickNumButtons(j).max(0) as usize],
+                buttons: vec![false; sys::SDL_GetNumJoystickButtons(j).max(0) as usize],
             };
             for a in 0..axes {
                 let mut v = 0i16;
-                let has =
-                    sys::SDL_JoystickGetAxisInitialState(j, a, &mut v) == sys::SDL_bool::SDL_TRUE;
+                let has = sys::SDL_GetJoystickAxisInitialState(j, a, &mut v);
                 initial.axes.push(if has {
                     v
                 } else {
-                    sys::SDL_JoystickGetAxis(j, a)
+                    sys::SDL_GetJoystickAxis(j, a)
                 });
             }
             let mut dev = Device {
                 joy,
                 controller,
                 rumble: RumbleLimit::new(RUMBLE_EVERY),
-                instance: sys::SDL_JoystickInstanceID(j),
+                instance: sys::SDL_GetJoystickID(j).0,
                 id,
-                path: cstr(sys::SDL_JoystickPath(j)),
-                haptic: sys::SDL_JoystickIsHaptic(j) == 1,
+                path: cstr(sys::SDL_GetJoystickPath(j)),
+                haptic: sys::SDL_IsJoystickHaptic(j),
                 kind: if kind == Kind::Pad && controller.is_none() {
                     Kind::Other
                 } else {
@@ -257,26 +262,26 @@ impl Device {
 
     pub fn is_attached(&self) -> bool {
         // SAFETY: the joystick is open while self lives.
-        unsafe { sys::SDL_JoystickGetAttached(self.raw()) == sys::SDL_bool::SDL_TRUE }
+        unsafe { sys::SDL_JoystickConnected(self.raw()) }
     }
 
     /// Copies the current readings (after a pump).
     fn read(&mut self) {
         let j = self.raw();
-        // SAFETY: the joystick and controller are open while self lives.
+        // SAFETY: the joystick and gamepad are open while self lives.
         unsafe {
             for (i, v) in self.state.axes.iter_mut().enumerate() {
-                *v = sys::SDL_JoystickGetAxis(j, i as i32);
+                *v = sys::SDL_GetJoystickAxis(j, i as i32);
             }
             for (i, b) in self.state.buttons.iter_mut().enumerate() {
-                *b = sys::SDL_JoystickGetButton(j, i as i32) != 0;
+                *b = sys::SDL_GetJoystickButton(j, i as i32);
             }
-            let hat = if sys::SDL_JoystickNumHats(j) > 0 {
-                u32::from(sys::SDL_JoystickGetHat(j, 0))
+            let hat = if sys::SDL_GetNumJoystickHats(j) > 0 {
+                sys::SDL_GetJoystickHat(j, 0)
             } else {
                 0
             };
-            let dir = |neg: u32, pos: u32| -> i8 {
+            let dir = |neg: u8, pos: u8| -> i8 {
                 if hat & neg != 0 {
                     -1
                 } else if hat & pos != 0 {
@@ -290,31 +295,29 @@ impl Device {
                 dir(sys::SDL_HAT_UP, sys::SDL_HAT_DOWN),
             );
             if let Some(pad) = self.controller {
-                use sys::SDL_GameControllerAxis as A;
-                use sys::SDL_GameControllerButton as B;
                 let p = pad.as_ptr();
-                let axis = |a: A| sys::SDL_GameControllerGetAxis(p, a);
-                let button = |b: B| sys::SDL_GameControllerGetButton(p, b) != 0;
+                let axis = |a: sys::SDL_GamepadAxis| sys::SDL_GetGamepadAxis(p, a);
+                let button = |b: sys::SDL_GamepadButton| sys::SDL_GetGamepadButton(p, b);
                 self.pad = Some(PadState {
-                    left_x: axis(A::SDL_CONTROLLER_AXIS_LEFTX),
-                    left_y: axis(A::SDL_CONTROLLER_AXIS_LEFTY),
-                    left_trigger: axis(A::SDL_CONTROLLER_AXIS_TRIGGERLEFT),
-                    right_trigger: axis(A::SDL_CONTROLLER_AXIS_TRIGGERRIGHT),
-                    a: button(B::SDL_CONTROLLER_BUTTON_A),
-                    b: button(B::SDL_CONTROLLER_BUTTON_B),
-                    x: button(B::SDL_CONTROLLER_BUTTON_X),
-                    y: button(B::SDL_CONTROLLER_BUTTON_Y),
-                    start: button(B::SDL_CONTROLLER_BUTTON_START),
-                    back: button(B::SDL_CONTROLLER_BUTTON_BACK),
-                    guide: button(B::SDL_CONTROLLER_BUTTON_GUIDE),
-                    left_shoulder: button(B::SDL_CONTROLLER_BUTTON_LEFTSHOULDER),
-                    right_shoulder: button(B::SDL_CONTROLLER_BUTTON_RIGHTSHOULDER),
-                    left_stick: button(B::SDL_CONTROLLER_BUTTON_LEFTSTICK),
-                    right_stick: button(B::SDL_CONTROLLER_BUTTON_RIGHTSTICK),
-                    dpad_left: button(B::SDL_CONTROLLER_BUTTON_DPAD_LEFT),
-                    dpad_right: button(B::SDL_CONTROLLER_BUTTON_DPAD_RIGHT),
-                    dpad_up: button(B::SDL_CONTROLLER_BUTTON_DPAD_UP),
-                    dpad_down: button(B::SDL_CONTROLLER_BUTTON_DPAD_DOWN),
+                    left_x: axis(sys::SDL_GAMEPAD_AXIS_LEFTX),
+                    left_y: axis(sys::SDL_GAMEPAD_AXIS_LEFTY),
+                    left_trigger: axis(sys::SDL_GAMEPAD_AXIS_LEFT_TRIGGER),
+                    right_trigger: axis(sys::SDL_GAMEPAD_AXIS_RIGHT_TRIGGER),
+                    a: button(sys::SDL_GAMEPAD_BUTTON_SOUTH),
+                    b: button(sys::SDL_GAMEPAD_BUTTON_EAST),
+                    x: button(sys::SDL_GAMEPAD_BUTTON_WEST),
+                    y: button(sys::SDL_GAMEPAD_BUTTON_NORTH),
+                    start: button(sys::SDL_GAMEPAD_BUTTON_START),
+                    back: button(sys::SDL_GAMEPAD_BUTTON_BACK),
+                    guide: button(sys::SDL_GAMEPAD_BUTTON_GUIDE),
+                    left_shoulder: button(sys::SDL_GAMEPAD_BUTTON_LEFT_SHOULDER),
+                    right_shoulder: button(sys::SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER),
+                    left_stick: button(sys::SDL_GAMEPAD_BUTTON_LEFT_STICK),
+                    right_stick: button(sys::SDL_GAMEPAD_BUTTON_RIGHT_STICK),
+                    dpad_left: button(sys::SDL_GAMEPAD_BUTTON_DPAD_LEFT),
+                    dpad_right: button(sys::SDL_GAMEPAD_BUTTON_DPAD_RIGHT),
+                    dpad_up: button(sys::SDL_GAMEPAD_BUTTON_DPAD_UP),
+                    dpad_down: button(sys::SDL_GAMEPAD_BUTTON_DPAD_DOWN),
                 });
             }
         }
@@ -340,8 +343,8 @@ impl Device {
         if let Some(pad) = self.controller
             && self.rumble.due(level, Instant::now())
         {
-            // SAFETY: the controller is open while self lives.
-            unsafe { sys::SDL_GameControllerRumble(pad.as_ptr(), level, level, RUMBLE_HOLD_MS) };
+            // SAFETY: the gamepad is open while self lives.
+            unsafe { sys::SDL_RumbleGamepad(pad.as_ptr(), level, level, RUMBLE_HOLD_MS) };
         }
     }
 
@@ -360,9 +363,9 @@ impl Drop for Device {
         // SAFETY: we opened these and close each once.
         unsafe {
             if let Some(pad) = self.controller {
-                sys::SDL_GameControllerClose(pad.as_ptr());
+                sys::SDL_CloseGamepad(pad.as_ptr());
             }
-            sys::SDL_JoystickClose(self.raw());
+            sys::SDL_CloseJoystick(self.raw());
         }
     }
 }
@@ -420,7 +423,10 @@ impl<'sdl> Devices<'sdl> {
         self.haptic = None;
         self.retry.clear();
         self.list.clear();
-        let all: Vec<Device> = (0..self.sdl.device_count())
+        let all: Vec<Device> = self
+            .sdl
+            .joystick_ids()
+            .into_iter()
             .filter_map(Device::open)
             .collect();
         let shapes: Vec<DeviceShape> = all.iter().map(Device::shape).collect();

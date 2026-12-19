@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the 32-bit MinGW toolchain, LLD and SDL2
+      - name: Install MinGW, LLD, CMake and Linux USB/udev headers for SDL3
         run: |
           # GitHub's Azure Ubuntu mirror can crawl or stall: the first try gets
           # 5 minutes before switching to archive.ubuntu.com (10 minutes per
@@ -46,8 +46,9 @@ jobs:
           # man-db's trigger can stall apt on GitHub's runners for many minutes.
           sudo rm -f /var/lib/man-db/auto-update
           apt_get update
-          # libsdl2-dev: rea-launcher-native's `sdl` feature links SDL2.
-          apt_get install -y --no-install-recommends gcc-mingw-w64-i686 lld libsdl2-dev
+          # cmake + libudev-dev + libusb-1.0-0-dev: rea-launcher-native's `sdl`
+          # feature builds SDL 3.4.22 from source with dynamic libusb support.
+          apt_get install -y --no-install-recommends gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 lld cmake pkg-config libudev-dev libusb-1.0-0-dev
       - name: Install Rust (with the Windows targets)
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
@@ -68,7 +69,7 @@ jobs:
       - name: Lint (rea-launcher-native with SDL)
         run: cargo clippy -p rea-launcher-native --features sdl,feeder --all-targets --locked -- -D warnings
       - name: Lint (rea-launcher-native, x86_64 Windows)
-        run: cargo clippy -p rea-launcher-native --features group --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
+        run: cargo clippy -p rea-launcher-native --features sdl,feeder --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
       - name: Lint (i686 Windows)
         run: cargo clippy --workspace --all-targets --locked --target i686-pc-windows-gnu -- -D warnings
       - name: Lint (rea-launcher, all features, i686 Windows)
@@ -104,7 +105,7 @@ jobs:
           # man-db's trigger can stall apt on GitHub's runners for many minutes.
           sudo rm -f /var/lib/man-db/auto-update
           apt_get update
-          apt_get install -y --no-install-recommends dash mawk busybox curl xz-utils zip unzip
+          apt_get install -y --no-install-recommends dash mawk busybox bzip2 curl xz-utils zip unzip
       - name: Shell syntax
         run: |
           for f in packaging/*.sh packaging/tests/*.sh scripts/sdk-sync scripts/sdk-bump scripts/clean scripts/wine-test scripts/dev-check scripts/prepush-scan scripts/release scripts/tests/*.sh shell/*.sh shell/example-play shell/tests/*.sh; do
@@ -158,7 +159,7 @@ jobs:
           # man-db's trigger can stall apt on GitHub's runners for many minutes.
           sudo rm -f /var/lib/man-db/auto-update
           apt_get update
-          apt_get install -y --no-install-recommends gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 lld wine wine32:i386 wine64
+          apt_get install -y --no-install-recommends gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 lld cmake pkg-config wine wine32:i386 wine64
       - name: Install Rust (with the Windows targets)
         run: |
           rustup toolchain install stable --profile minimal
@@ -167,10 +168,10 @@ jobs:
       - name: cargo test under Wine
         # No display: wine-test clears DISPLAY/WAYLAND_DISPLAY; nothing opens a window.
         run: scripts/wine-test --locked --workspace
-      - name: cargo test under Wine (x86_64, rea-launcher-native's job objects)
-        # Native launchers ship x86_64 Windows builds: the kill-on-close job
-        # is tested on that target too.
-        run: scripts/wine-test --target x86_64-pc-windows-gnu --locked -p rea-launcher-native --features group
+      - name: cargo test under Wine (x86_64, rea-launcher-native with SDL3, group and feeder)
+        # Native launchers ship x86_64 Windows builds: SDL3, keyboard focus and
+        # the kill-on-close job are tested on that target too.
+        run: scripts/wine-test --target x86_64-pc-windows-gnu --locked -p rea-launcher-native --features sdl,feeder
       - name: cargo test under Wine (rea-launcher's optional modules, i686 and x86_64)
         # linkfarm's junctions and copies; the hub launchers ship x86_64 builds.
         run: |

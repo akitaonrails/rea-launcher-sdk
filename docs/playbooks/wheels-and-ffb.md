@@ -11,12 +11,12 @@ code is in the SDK:
 
 | What | Where |
 |---|---|
-| Known wheels, `classify`, spare interfaces, `pick_wheel`, `find_aux`, steering lock, curves, pedals, `WheelProfile<B>`, the wizard, pad maps | `rea_launcher::wheel` (pure) |
+| Known wheels, `classify`, spare interfaces, `pick_wheel`, `find_aux`, steering lock, curves, pedals, `WheelProfile<B>`, the wizard, pad maps, keyboard driving (`KeyMap<B>`, `KeyboardDriver`) | `rea_launcher::wheel` (pure) |
 | Synthetic force feedback from a `CarState`, the test pattern | `rea_launcher::ffb` (pure) |
 | Key repeat for list menus | `rea_launcher::pad::PadNav::with_repeat` |
 | DirectInput games: the devices behind the virtual wheel, the launcher's Wheel tab | `rea_launcher::wheel::rig`, `rea_launcher_win32::dinput`, `rea_launcher_ui::wheel` |
 | DirectInput games: the virtual wheel inside the game | `rea-launcher-dinput` (`rea_dinput.dll`) |
-| SDL devices, haptics, rumble; rescans; retries | `rea_launcher_native::sdl` (feature `sdl`), `rea_launcher_native::policy` |
+| SDL3 devices, haptics, rumble; rescans; retries; focus-gated keyboard polling | `rea_launcher_native::sdl` (feature `sdl`), `rea_launcher_native::keyboard` (feature `feeder`), `rea_launcher_native::policy` |
 
 The launcher brings the game knowledge: its buttons (`impl Control`), the
 wizard's steps and prompts, which buttons the shift paddles become, the
@@ -240,17 +240,21 @@ direct-drive base does not, and a Fanatec CSL DD rocked from lock to lock
 until its own protection cut it out (rea-teknoparrot-sega-series#6).
 
 So `feeder::Tuning` shapes the game's own forces as Wanszai's wrappers
-shape a drive board's (`ffb::Shaping`, `ffb::GameShaper`): the constant
-force slew-limited at 16 full scales a second, and a damper and friction
-always under it (the game's own when it asks for more), scaled with the
-strength so the loop is as stable at 50 % as at 100 %. Geared and belted
-wheels get Daytona USA 2's stopped-car damper (0.05); direct-drive bases
-the 0.30 his wrappers reach at top speed, which the plant model in
-`ffb`'s tests needs to settle a late centring on a base with no damping
-of its own (a geared wheel's 0.05 does not). The floors start once the
-game has sent force feedback, so a game without a motor leaves the wheel
-alone. A hub that wants the game's forces untouched sets
-`shaping`/`direct_drive_shaping` to `Shaping::NONE`.
+shape a drive board's (`ffb::Shaping`, `ffb::GameShaper::shape_with_steer`):
+the constant force slew-limited at 16 full scales a second, 250 Hz software
+velocity damping subtracted directly from the constant-force channel on
+direct-drive bases (`velocity_damping: 0.14` per normalised half-lock/s,
+plus a 3 % `center_deadband` linear ramp for 15-step arcade drive-board
+bytes), and hardware damper and friction floors always under it (0.05
+damper on geared and belted wheels; 0.35 on direct-drive bases, with a
+minimum 50 % damper floor whenever force feedback is enabled). Subtracting
+velocity damping on the 250 Hz constant-force channel settles a direct-drive
+base even when the OS or driver ignores `SDL_HAPTIC_DAMPER` (Linux
+`ff-memless`, or a base with hardware damper set to zero), and scales
+automatically with narrow steering locks (rea-teknoparrot-sega-series#6).
+The floors start once the game has sent force feedback, so a game without a
+motor leaves the wheel alone. A hub that wants the game's forces untouched
+sets `shaping`/`direct_drive_shaping` to `Shaping::NONE`.
 
 What Wanszai's PC wrappers do (from rea-rad-mobile's
 `docs/WANSZAI_WHEELS.md`, which has the evidence):

@@ -107,10 +107,13 @@ A launcher for a game's native Linux build (DiRT Rally) calls
 and the `release` job `needs: [linux-packages, windows-tests]`.
 
 A launcher on `rea-launcher-native` with the `sdl` feature (wheels, pads,
-force feedback) needs SDL2's development files on the Linux runner:
-`apt-packages: libsdl2-dev`. Its Windows-target tests run on
-`rust-target: x86_64-pc-windows-gnu` (a native launcher ships x86_64
-Windows builds); the `child` feature's job object is tested there.
+force feedback) compiles SDL 3.4.22 from source via CMake and dynamically
+loads `libusb-1.0` when present, so install CMake and the Linux USB/udev
+headers on the Linux runner:
+`apt-packages: cmake pkg-config libudev-dev libusb-1.0-0-dev`. Its
+Windows-target tests run on `rust-target: x86_64-pc-windows-gnu` (a native
+launcher ships x86_64 Windows builds); SDL3 links statically without
+needing `SDL2.dll` or `WINEPATH`.
 
 ## 2. What the package must contain
 

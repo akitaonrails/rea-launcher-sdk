@@ -23,7 +23,7 @@ printf '#!%s\nexit 0\n' "$SH" > "$T/min/cargo"
 chmod +x "$T/min/cargo"
 # Full PATH: plus every optional tool, stubbed.
 cp -P "$T/min/"* "$T/full/"
-for u in dash wine i686-w64-mingw32-gcc x86_64-w64-mingw32-gcc ld.lld cargo-deny cargo-audit shellcheck actionlint gitleaks pkg-config; do
+for u in dash wine i686-w64-mingw32-gcc x86_64-w64-mingw32-gcc ld.lld cargo-deny cargo-audit shellcheck actionlint gitleaks cmake cc; do
   printf '#!%s\nexit 0\n' "$SH" > "$T/full/$u"; chmod +x "$T/full/$u"
 done
 
@@ -32,7 +32,7 @@ has_line "runs fmt" "RUN  cargo fmt" "$T/out"
 has_line "runs the shell suites" "RUN  shell suites (shell/tests/run-all.sh)" "$T/out"
 has_line "skips i686 clippy without MinGW" "SKIP cargo clippy (i686 Windows): i686-w64-mingw32-gcc missing" "$T/err"
 has_line "skips x86_64 clippy without MinGW" "SKIP cargo clippy (rea-launcher-native, x86_64 Windows): x86_64-w64-mingw32-gcc missing" "$T/err"
-has_line "skips the sdl feature without SDL2" "SKIP rea-launcher-native sdl feature: SDL2 development files not found (libsdl2-dev, SDL2-devel or sdl2)" "$T/err"
+has_line "skips the sdl feature without cmake" "SKIP rea-launcher-native sdl feature: cmake or cc not found (cmake and a C compiler build SDL3)" "$T/err"
 has_line "skips dash runs without dash" "SKIP packaging and scripts tests (dash): dash not installed" "$T/err"
 has_line "skips wine-test without Wine" "SKIP wine-test: wine not installed" "$T/err"
 has_line "skips actionlint" "SKIP actionlint: actionlint not installed" "$T/err"

@@ -13,8 +13,8 @@ busybox) and is vendored into each launcher by `scripts/sdk-sync`.
 | `appimage/wine/` | Wine's licence and source notes, shipped in every Wine AppImage |
 | `smoke-package.sh` | Checks a package folder or zip against an allowlist |
 | `release-notes.sh` | Prints a version's CHANGELOG section; `--since vX` adds every section after vX (a fix-forward release) |
-| `build-launcher.sh` | Builds a native launcher's packages for Linux or x86_64 Windows; `sdl2` only fetches SDL2 (see below) |
-| `sdl2.pins` | The SDL2 MinGW package a native launcher's Windows build links and ships |
+| `build-launcher.sh` | Builds a native launcher's packages for Linux or x86_64 Windows (with SDL3 statically linked); `libusb` cross-compiles `libusb-1.0.dll` (see below) |
+| `sdl3.pins` | The pinned `libusb` source archive a native launcher's Windows build cross-compiles and ships beside the exe for USB bulk-endpoint pads (Switch 2 Pro Controller) |
 | `../.github/workflows/launcher-ci.yml` | Reusable: checks, build, package, allowlist, upload |
 | `../.github/workflows/launcher-release.yml` | Reusable: tag/version check, SHA256SUMS, attestation, release |
 | `../.github/workflows/upstream-watch.yml` | Reusable: opens an issue when an upstream release no longer matches its pin |
@@ -377,20 +377,27 @@ the SDK under test before a tag exists (CONTRIBUTING.md, "Before tagging").
 ## Building a native launcher
 
 A launcher built on `rea-launcher-native` with the `sdl` feature (the
-TeknoParrot hub launchers) links SDL2. `build-launcher.sh` builds it:
+TeknoParrot hub launchers) compiles SDL 3.4.22 from `sdl3-src` and links
+it statically (no `libSDL3.so.0` or `SDL3.dll` to bundle). On Linux, when
+`libusb-1.0-0-dev` and `libudev-dev` are installed on the build host, SDL3
+loads `libusb-1.0.so.0` dynamically at runtime. On Windows,
+`build-launcher.sh` cross-compiles `sdl3.pins`' `libusb` source archive
+into `dist/sdl3/libusb-1.0.dll` (+ `dist/sdl3/libusb-COPYING.txt`) and
+points CMake at it so SDL3 loads `libusb-1.0.dll` dynamically when a USB
+bulk-endpoint pad (Nintendo Switch 2 Pro Controller) is connected:
 
 ```sh
 sdk/packaging/build-launcher.sh --root . linux initiald-launcher
-sdk/packaging/build-launcher.sh --root . windows initiald-launcher   # + dist/sdl2/SDL2.dll
-sdk/packaging/build-launcher.sh --root . sdl2                        # SDL2 only, for wine-test
+sdk/packaging/build-launcher.sh --root . windows initiald-launcher   # + dist/sdl3/libusb-1.0.dll
+sdk/packaging/build-launcher.sh --root . libusb                      # libusb-1.0.dll only
 ```
 
-The Windows build fetches `sdl2.pins`' MinGW package through `pins.sh`
-into `dist/sdl2/` (checked, cached, mirrors; a download cut short is never
-taken for the file), links with lld and SDL2's import library, and copies
-`SDL2.dll` to `dist/sdl2/` for the package. A launcher's own
+The Windows build fetches `sdl3.pins` through `pins.sh` into `dist/sdl3/`
+(checked, cached, mirrors; a download cut short is never taken for the
+file), links with lld, and copies `libusb-1.0.dll` and
+`libusb-COPYING.txt` to `dist/sdl3/` for the package. A launcher's own
 `scripts/build-launcher.sh` stays as a two-line wrapper (Wangan adds its
-I/O board's target around it); `$SDL2_PINS` points at another pin file.
+I/O board's target around it); `$SDL3_PINS` points at another pin file.
 
 ## Linking with lld
 

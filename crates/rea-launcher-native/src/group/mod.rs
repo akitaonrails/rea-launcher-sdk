@@ -222,4 +222,14 @@ impl Group {
     pub fn finish(self) -> io::Result<Finished> {
         self.0.finish()
     }
+
+    #[cfg(all(target_os = "linux", feature = "feeder"))]
+    pub(crate) fn x11_session(&self) -> (Option<String>, bool, Vec<u32>) {
+        self.0.x11_session()
+    }
+
+    #[cfg(all(windows, feature = "feeder"))]
+    pub(crate) fn has_foreground_window(&self) -> bool {
+        self.0.has_foreground_window()
+    }
 }

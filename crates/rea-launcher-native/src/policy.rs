@@ -88,12 +88,12 @@ impl Default for HapticPolicy {
 /// Remembers which device last refused force feedback, and when.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Retry {
-    failed: Option<(i32, Instant)>,
+    failed: Option<(u32, Instant)>,
 }
 
 impl Retry {
     /// Whether device `instance` may be tried now.
-    pub fn may_try(&self, instance: i32, now: Instant, after: Duration) -> bool {
+    pub fn may_try(&self, instance: u32, now: Instant, after: Duration) -> bool {
         match self.failed {
             Some((i, at)) if i == instance => now.saturating_duration_since(at) >= after,
             _ => true,
@@ -102,7 +102,7 @@ impl Retry {
 
     /// Records a refusal; true when it is news (not a retry of the same
     /// device), so a launcher logs it once instead of every retry.
-    pub fn failed(&mut self, instance: i32, now: Instant) -> bool {
+    pub fn failed(&mut self, instance: u32, now: Instant) -> bool {
         let news = self.failed.is_none_or(|(i, _)| i != instance);
         self.failed = Some((instance, now));
         news

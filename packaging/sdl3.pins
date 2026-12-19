@@ -1,0 +1,5 @@
+# libusb 1.0 (LGPL-2.1-or-later, dynamically loaded by SDL3 via LoadLibrary
+# as libusb-1.0.dll when a USB bulk-endpoint controller such as the Nintendo
+# Switch 2 Pro Controller is connected on Windows), in pins.sh format,
+# fetched and cross-compiled by packaging/build-launcher.sh.
+libusb https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.tar.bz2 fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf

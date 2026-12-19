@@ -9,6 +9,76 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-19
+
+### Migration
+
+- **`rea-launcher-native` (`sdl` and `feeder` features) moved from dynamically
+  linked SDL2 (`sdl2 0.38`) to statically linked SDL 3.4.22
+  (`sdl3-sys 0.7.4+SDL-3.4.22`) with dynamic `libusb-1.0` loading**
+  (rea-teknoparrot-initial-d-series#32). `sdl::Device::instance`,
+  `sdl::Haptic::instance()` and `policy::Retry` now use `u32`
+  (`SDL_JoystickID`), and `packaging/sdl2.pins` (`build-launcher.sh sdl2`) is
+  replaced by `packaging/sdl3.pins` (`build-launcher.sh libusb`). Who:
+  Initial D, Sega, Wangan, Nintendo and Rad Mobile launchers. Do:
+  1. Replace `libsdl2-dev` in Linux CI and AppImage build steps with
+     `cmake pkg-config libudev-dev libusb-1.0-0-dev`, and drop
+     `libSDL2-2.0.so.0`, `SDL2-copyright.txt` and `build-launcher.sh sdl2`.
+  2. In Windows packaging (`build-launcher.sh windows`), ship
+     `dist/sdl3/libusb-1.0.dll` beside the executable and
+     `dist/sdl3/libusb-COPYING.txt` under `licenses/`, update the package
+     allowlists, and credit SDL 3.4.22 (Zlib) and `libusb 1.0.30`
+     (LGPL-2.1-or-later, dynamically loaded via `LoadLibrary`) in
+     `THIRD_PARTY.md` and `SOURCES.txt`.
+  3. Optionally call `InputService::set_key_map(KeyMap::from_cfg(...))` when
+     loading `controls.cfg` so players can override default `key_*` bindings
+     (rea-teknoparrot-initial-d-series#34).
+  Verify: `sdk/scripts/launcher-check`, Linux and MinGW `x86_64` builds,
+  `sdk/scripts/wine-test --target x86_64-pc-windows-gnu`, and package
+  allowlist checks all pass.
+
+### Added
+
+- `rea_launcher::wheel::keyboard` (`Key`, `KeyState`, `KeyMap<B>`,
+  `KeyboardDriver`) and `rea_launcher_native::{keyboard, feeder}`:
+  focus-gated keyboard driving across all `feeder`-driven arcade hubs
+  (Initial D, Sega, Wangan and Nintendo), with a smooth digital-to-analog
+  steering ramp, fast counter-steering, auto-centring, conflict-free
+  `Arrows` + `WASD` arcade defaults, and optional `key_*` overrides in
+  `controls.cfg` via `InputService::set_key_map`. Keys are read only while a
+  supervised session is running and owns keyboard focus (`GetForegroundWindow`
+  PID check on Windows; `dlopen("libxcb.so.1")` on Linux, gated to private
+  inner `gamescope` XWayland displays or `_NET_WM_PID` on shared X11
+  displays) (rea-teknoparrot-initial-d-series#34).
+- `rea_launcher_native::supervise::Feed::tick_group`: passes the running
+  `Group` to a feed on each poll (defaulting to `Feed::tick`).
+- `scripts/launcher-check` (`sdl3-packaging`, from `v0.17.0`): flags stale
+  top-level `SDL2.dll` / `libSDL2-2.0.so*` entries and missing
+  `libusb-1.0.dll` in Windows package allowlists of `rea-launcher-native`
+  SDL3 hubs.
+
+### Changed
+
+- `rea_launcher_native::sdl` now builds and statically links SDL 3.4.22
+  (`sdl3-sys 0.7.4+SDL-3.4.22`, pure C, Zlib licence) with `SDL_HIDAPI_LIBUSB`
+  enabled for dynamic `libusb-1.0` loading on Linux (`libusb-1.0.so.0`) and
+  Windows (`libusb-1.0.dll`, pinned in `packaging/sdl3.pins` at `v1.0.30`),
+  bringing native SDL3 gamepad support including the Nintendo Switch 2 Pro
+  Controller (`057e:2069`) over USB (rea-teknoparrot-initial-d-series#32).
+
+### Fixed
+
+- `rea_launcher::ffb::{Shaping, GameShaper}` and `rea_launcher_native::feeder`:
+  added 250 Hz software steering-velocity damping (`Shaping::velocity_damping`,
+  `0.14` on `Shaping::DIRECT_DRIVE`), a 3 % centre ramp
+  (`Shaping::center_deadband`) for quantised 15-step arcade drive-board bytes,
+  a `0.35` hardware damper with a 50 % minimum damper floor on direct-drive
+  bases, and live `frame.controls.steer` wiring through
+  `GameShaper::shape_with_steer`. Direct-drive wheel bases now settle cleanly
+  in games that close their own delayed centring loop (such as Daytona
+  Championship USA and SEGA Rally 3) even when the OS or wheel driver ignores
+  `SDL_HAPTIC_DAMPER` (rea-teknoparrot-sega-series#6).
+
 ## [0.16.0] - 2026-12-19
 
 ### Migration

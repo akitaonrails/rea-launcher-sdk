@@ -45,12 +45,14 @@
 //! ```
 
 pub mod dinput;
+pub mod keyboard;
 pub mod known;
 pub mod pad_map;
 pub mod rig;
 pub mod script;
 pub mod wizard;
 
+pub use keyboard::{Key, KeyMap, KeyState, KeyboardDriver};
 pub use known::WheelButtons;
 pub use pad_map::{PadInput, PadMap, PadSettings, PadState, read_pad};
 pub use script::Script;

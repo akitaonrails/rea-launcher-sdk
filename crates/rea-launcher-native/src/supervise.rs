@@ -37,6 +37,10 @@ pub trait Feed {
     }
     /// Every poll, `ran` after the start.
     fn tick(&mut self, _ran: Duration) {}
+    /// Every poll, `ran` after the start, with the running session `group`.
+    fn tick_group(&mut self, ran: Duration, _group: &Group) {
+        self.tick(ran);
+    }
     /// The game is stopping or has ended: let go of its input (once).
     fn detach(&mut self);
 }
@@ -187,7 +191,7 @@ pub fn run(
             group.kill();
             break group.wait_exit()?;
         }
-        feed.tick(start.elapsed());
+        feed.tick_group(start.elapsed(), &group);
         std::thread::sleep(POLL);
     };
     let ran = start.elapsed();

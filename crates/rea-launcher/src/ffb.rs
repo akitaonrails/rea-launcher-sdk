@@ -119,6 +119,18 @@ pub struct Shaping {
     pub damper: f32,
     /// The least friction coefficient (0..1), likewise.
     pub friction: f32,
+    /// Software velocity damping subtracted directly from the 250 Hz
+    /// constant-force channel per unit of normalised steering velocity
+    /// (`d(steer)/dt`, in half-locks per second). Works even when the OS or
+    /// wheel driver ignores `SDL_HAPTIC_DAMPER` (Linux `ff-memless`, or a
+    /// base with hardware damper turned off) and scales automatically with
+    /// narrow steering locks.
+    pub velocity_damping: f32,
+    /// Steering fraction around centre (`0..0.2`) inside which small
+    /// opposing centring steps from a quantised drive board (Daytona /
+    /// SEGA Rally 3's 15-step byte, whose smallest nonzero step is 6.7 %)
+    /// ramp linearly to zero instead of chattering across centre.
+    pub center_deadband: f32,
 }
 
 impl Shaping {
@@ -127,6 +139,8 @@ impl Shaping {
         slew_per_sec: f32::INFINITY,
         damper: 0.0,
         friction: 0.0,
+        velocity_damping: 0.0,
+        center_deadband: 0.0,
     };
 
     /// Geared and belted wheels: Wanszai's Daytona USA 2 defaults (slew
@@ -136,17 +150,21 @@ impl Shaping {
         slew_per_sec: 16.0,
         damper: 0.05,
         friction: 0.04,
+        velocity_damping: 0.0,
+        center_deadband: 0.0,
     };
 
-    /// Direct-drive bases ([`crate::wheel::known::direct_drive`]): the same
-    /// slew and friction, and the damper Wanszai's wrappers reach at top
-    /// speed (0.30), which is what the game's delayed centring needs on a
-    /// base that has no damping of its own (the plant model in this
-    /// module's tests).
+    /// Direct-drive bases ([`crate::wheel::known::direct_drive`]): slew 16,
+    /// hardware damper 0.35, friction 0.04, software velocity damping 0.14
+    /// on the 250 Hz constant-force channel, and a 3 % centre ramp so a
+    /// 15-step arcade centring byte settles cleanly even without hardware
+    /// damper support (rea-teknoparrot-sega-series#6).
     pub const DIRECT_DRIVE: Shaping = Shaping {
         slew_per_sec: 16.0,
-        damper: 0.30,
+        damper: 0.35,
         friction: 0.04,
+        velocity_damping: 0.14,
+        center_deadband: 0.03,
     };
 
     /// [`Shaping::DIRECT_DRIVE`] or [`Shaping::GEARED`].
@@ -159,29 +177,99 @@ impl Shaping {
     }
 }
 
+/// Time constant (seconds) of the low-pass filter on `d(steer)/dt` so
+/// single-count ADC jitter on a 16-bit wheel encoder does not buzz the motor.
+const VELOCITY_TAU_SEC: f32 = 0.012;
+/// Forces above this magnitude pass through [`Shaping::center_deadband`]
+/// untouched so crash jolts and kerb hits are never softened at centre.
+const CENTER_RAMP_MAX_FORCE: f32 = 0.22;
+
 /// Plays a game's forces through a [`Shaping`]; one per game run.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct GameShaper {
     constant: f32,
+    last_steer: Option<f32>,
+    steer_vel: f32,
 }
 
 impl GameShaper {
-    /// The forces for the wheel `dt` seconds after the last call: `game`
-    /// as the game last set it (unscaled, as [`crate::wal::Ffb`] keeps
-    /// it), shaped by `s`, then scaled by `gain` (the strength, 1.0 = the
-    /// game's; 0 turns everything off, floors included).
+    /// Shapes `game` without steering-angle feedback (equivalent to
+    /// [`Self::shape_with_steer`] at `steer = 0.0`).
     pub fn shape(&mut self, dt: f32, game: FfbOutput, gain: f32, s: &Shaping) -> FfbOutput {
-        let target = game.constant.clamp(-1.0, 1.0);
-        let step = s.slew_per_sec * dt.clamp(0.0, 0.25);
+        self.last_steer = None;
+        self.steer_vel = 0.0;
+        self.shape_inner(dt, None, game, gain, s)
+    }
+
+    /// The forces for the wheel `dt` seconds after the last call, given the
+    /// wheel's current normalised `steer` (`−1..1` over the active steering
+    /// lock): `game` as the game last set it (unscaled, as
+    /// [`crate::wal::Ffb`] keeps it), shaped by `s` (centre ramp, slew
+    /// limit, 250 Hz software velocity damping, hardware damper/friction
+    /// floors), then scaled by `gain` (`0` turns everything off).
+    pub fn shape_with_steer(
+        &mut self,
+        dt: f32,
+        steer: f32,
+        game: FfbOutput,
+        gain: f32,
+        s: &Shaping,
+    ) -> FfbOutput {
+        self.shape_inner(dt, Some(steer.clamp(-1.0, 1.0)), game, gain, s)
+    }
+
+    fn shape_inner(
+        &mut self,
+        dt: f32,
+        steer: Option<f32>,
+        game: FfbOutput,
+        gain: f32,
+        s: &Shaping,
+    ) -> FfbOutput {
+        let dt_clamped = dt.clamp(0.0, 0.25);
+        let mut target = game.constant.clamp(-1.0, 1.0);
+        if let Some(st) = steer {
+            if s.center_deadband > 0.0
+                && st.abs() < s.center_deadband
+                && target.abs() <= CENTER_RAMP_MAX_FORCE
+                && target * st <= 0.0
+            {
+                target *= st.abs() / s.center_deadband;
+            }
+            if let Some(prev) = self.last_steer
+                && dt_clamped > 1e-5
+            {
+                let raw_vel = ((st - prev) / dt_clamped).clamp(-40.0, 40.0);
+                let alpha = (dt_clamped / (VELOCITY_TAU_SEC + dt_clamped)).clamp(0.0, 1.0);
+                self.steer_vel += (raw_vel - self.steer_vel) * alpha;
+            } else {
+                self.steer_vel = 0.0;
+            }
+            self.last_steer = Some(st);
+        }
+
+        let step = s.slew_per_sec * dt_clamped;
         self.constant = if step.is_finite() {
             self.constant + (target - self.constant).clamp(-step, step)
         } else {
             target
         };
         let gain = gain.max(0.0);
+        if gain == 0.0 {
+            return FfbOutput::default();
+        }
+        // When the player lowers FFB strength below 50 % on a wheel with
+        // damping floors, keep at least the 50 % damping floor so reducing
+        // strength makes the loop calmer rather than undamped.
+        let floor_gain = if s.damper > 0.0 || s.velocity_damping > 0.0 {
+            gain.max(0.5)
+        } else {
+            gain
+        };
+        let soft_damper = s.velocity_damping * self.steer_vel * floor_gain;
         FfbOutput {
-            constant: (self.constant * gain).clamp(-1.0, 1.0),
-            damper: (game.damper.max(s.damper) * gain).clamp(0.0, 1.0),
+            constant: (self.constant * gain - soft_damper).clamp(-1.0, 1.0),
+            damper: (game.damper.max(s.damper) * floor_gain).clamp(0.0, 1.0),
             friction: (game.friction.max(s.friction) * gain).clamp(0.0, 1.0),
             rumble: (game.rumble * gain).clamp(0.0, 1.0),
         }
@@ -533,7 +621,10 @@ mod tests {
         }
 
         /// [`run`] with the game's force reaching the feeder `late` seconds
-        /// later still (a slower host, Wine, a busy pipe).
+        /// later still (a slower host, Wine, a busy pipe), and `hw_conditions`
+        /// controlling whether the wheel driver plays `SDL_HAPTIC_DAMPER` and
+        /// `SDL_HAPTIC_FRICTION` (`false` simulates Linux `ff-memless` or a
+        /// Windows wheel profile with hardware damper disabled).
         pub fn run_late(
             base: Base,
             shaping: Shaping,
@@ -541,6 +632,29 @@ mod tests {
             start_deg: f32,
             secs: f32,
             late: f32,
+        ) -> Run {
+            run_with_driver(base, shaping, gain, start_deg, secs, late, true)
+        }
+
+        pub fn run_constant_only(
+            base: Base,
+            shaping: Shaping,
+            gain: f32,
+            start_deg: f32,
+            secs: f32,
+            late: f32,
+        ) -> Run {
+            run_with_driver(base, shaping, gain, start_deg, secs, late, false)
+        }
+
+        fn run_with_driver(
+            base: Base,
+            shaping: Shaping,
+            gain: f32,
+            start_deg: f32,
+            secs: f32,
+            late: f32,
+            hw_conditions: bool,
         ) -> Run {
             let half_lock = 135f32.to_radians();
             let stop = (base.rotation_deg / 2.0).to_radians();
@@ -557,7 +671,8 @@ mod tests {
             while t < secs {
                 if t >= next_tick {
                     next_tick += TICK;
-                    to_game.push((t + IN_DELAY, (theta / half_lock).clamp(-1.0, 1.0)));
+                    let steer_now = (theta / half_lock).clamp(-1.0, 1.0);
+                    to_game.push((t + IN_DELAY, steer_now));
                     while let Some(&(at, f)) = to_feeder.first() {
                         if at > t {
                             break;
@@ -565,7 +680,7 @@ mod tests {
                         game.constant = f;
                         to_feeder.remove(0);
                     }
-                    out = shaper.shape(TICK, game, gain, &shaping);
+                    out = shaper.shape_with_steer(TICK, steer_now, game, gain, &shaping);
                 }
                 if t >= next_frame {
                     next_frame += FRAME;
@@ -578,10 +693,11 @@ mod tests {
                     }
                     to_feeder.push((t + OUT_DELAY + late, game_force(steer_seen)));
                 }
-                let damper =
-                    out.damper * base.torque * (omega / DAMPER_FULL_SPEED).clamp(-1.0, 1.0);
+                let hw_damper = if hw_conditions { out.damper } else { 0.0 };
+                let hw_friction = if hw_conditions { out.friction } else { 0.0 };
+                let damper = hw_damper * base.torque * (omega / DAMPER_FULL_SPEED).clamp(-1.0, 1.0);
                 let drive = out.constant * base.torque - damper - base.damping * omega;
-                let grip = out.friction * base.torque + base.coulomb;
+                let grip = hw_friction * base.torque + base.coulomb;
                 // friction holds a wheel at rest that it can hold, and
                 // stops one rather than turning it around
                 if omega == 0.0 {
@@ -656,6 +772,35 @@ mod tests {
     }
 
     #[test]
+    fn software_velocity_damping_settles_direct_drive_even_without_hardware_damper() {
+        use plant::*;
+        // Without velocity_damping, dropping SDL_HAPTIC_DAMPER/FRICTION
+        // (Linux ff-memless or Fanatec DPR=0) rocks lock to lock.
+        let hw_only = Shaping {
+            velocity_damping: 0.0,
+            ..Shaping::DIRECT_DRIVE
+        };
+        let unbound = run_constant_only(CSL_DD, hw_only, 0.5, 45.0, 8.0, 0.02);
+        assert!(
+            unbound.swing_deg > 90.0,
+            "without software velocity damping, constant-only swings {} deg",
+            unbound.swing_deg
+        );
+        // With software velocity damping, constant-force alone settles cleanly.
+        for late in [0.0, 0.02, 0.04, 0.06] {
+            for gain in [1.0, 0.5, 0.25] {
+                let r = run_constant_only(CSL_DD, Shaping::DIRECT_DRIVE, gain, 45.0, 8.0, late);
+                assert!(
+                    r.swing_deg < 2.0 && r.max_deg < 12.0,
+                    "constant-only strength {gain}, {late} s later: swing {} max {} degrees",
+                    r.swing_deg,
+                    r.max_deg
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_geared_wheels_floor_is_too_little_for_a_direct_drive_base() {
         use plant::*;
         let r = run_late(CSL_DD, Shaping::GEARED, 0.5, 45.0, 8.0, 0.04);
@@ -664,6 +809,8 @@ mod tests {
         let slew = Shaping {
             damper: 0.0,
             friction: 0.0,
+            velocity_damping: 0.0,
+            center_deadband: 0.0,
             ..Shaping::DIRECT_DRIVE
         };
         let r = run(CSL_DD, slew, 0.5, 45.0, 8.0);
@@ -683,15 +830,19 @@ mod tests {
             Shaping {
                 slew_per_sec: 16.0,
                 damper: 0.05,
-                friction: 0.04
+                friction: 0.04,
+                velocity_damping: 0.0,
+                center_deadband: 0.0,
             }
         );
         assert_eq!(
             Shaping::DIRECT_DRIVE,
             Shaping {
                 slew_per_sec: 16.0,
-                damper: 0.30,
-                friction: 0.04
+                damper: 0.35,
+                friction: 0.04,
+                velocity_damping: 0.14,
+                center_deadband: 0.03,
             }
         );
         assert_eq!(Shaping::for_wheel(true), Shaping::DIRECT_DRIVE);
@@ -708,11 +859,14 @@ mod tests {
             first,
             FfbOutput {
                 constant: 16.0 * 0.004 * 0.5,
-                damper: 0.15,
+                damper: 0.35 * 0.5,
                 friction: 0.02,
                 rumble: 0.0
             }
         );
+        // lowering gain to 25 % keeps at least the 50 % damper floor
+        let low = GameShaper::default().shape(0.004, push, 0.25, &Shaping::DIRECT_DRIVE);
+        assert!((low.damper - 0.35 * 0.5).abs() < 1e-6);
         // full scale after 1/16 s
         let mut out = first;
         for _ in 0..15 {

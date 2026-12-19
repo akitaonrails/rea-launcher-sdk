@@ -133,6 +133,36 @@ impl Group {
             .collect()
     }
 
+    /// The X11 `DISPLAY` used by the session's processes, whether it is a
+    /// private inner server (such as gamescope's XWayland, distinct from the
+    /// launcher's own `DISPLAY`), and the session's running PIDs.
+    #[cfg(feature = "feeder")]
+    pub(crate) fn x11_session(&self) -> (Option<String>, bool, Vec<u32>) {
+        let outer = std::env::var("DISPLAY").ok().filter(|s| !s.is_empty());
+        let tagged = self.tagged();
+        let mut pids = Vec::with_capacity(tagged.len());
+        let mut inner: Option<String> = None;
+        let mut any_display: Option<String> = None;
+        for p in &tagged {
+            pids.push(p.pid);
+            let raw = fs::read(format!("/proc/{}/environ", p.pid)).unwrap_or_default();
+            if let Some(disp) = environ_var(&raw, "DISPLAY").filter(|s| !s.is_empty()) {
+                if outer.as_deref() != Some(disp) {
+                    if inner.is_none() {
+                        inner = Some(disp.to_owned());
+                    }
+                } else if any_display.is_none() {
+                    any_display = Some(disp.to_owned());
+                }
+            }
+        }
+        if let Some(priv_disp) = inner {
+            (Some(priv_disp), true, pids)
+        } else {
+            (any_display.or(outer), false, pids)
+        }
+    }
+
     pub fn finish(mut self) -> io::Result<Finished> {
         let status = self.child.wait()?;
         self.reaped = true;
@@ -295,6 +325,18 @@ fn peek_exit(pid: u32, block: bool) -> io::Result<Option<ExitStatus>> {
         }
         return Ok(Some(wait_status(info.si_code, status)));
     }
+}
+
+/// Reads one UTF-8 variable from a NUL-separated `/proc/<pid>/environ` blob.
+#[cfg(feature = "feeder")]
+fn environ_var<'a>(raw: &'a [u8], key: &str) -> Option<&'a str> {
+    let prefix = key.as_bytes();
+    for entry in raw.split(|&b| b == 0) {
+        if entry.len() > prefix.len() && entry.starts_with(prefix) && entry[prefix.len()] == b'=' {
+            return std::str::from_utf8(&entry[prefix.len() + 1..]).ok();
+        }
+    }
+    None
 }
 
 /// `waitpid`'s status word for what `waitid` reported.

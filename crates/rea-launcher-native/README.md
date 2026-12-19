@@ -14,10 +14,11 @@ tested on any host in `policy`.
 | Module | Feature | What it does |
 |---|---|---|
 | `child` | `child` (default) | `spawn_tied`: the child dies with the launcher (`PR_SET_PDEATHSIG` on Linux, a kill-on-close job object on Windows) |
-| `sdl` | `sdl` | `Sdl` (hints, no video), `Devices` (rescan throttle that keeps plug events, spare interfaces skipped, force feedback of the wheel in use), `Device` (axes, buttons, hat, the pad view of a pad, `nav_bits`, rate-limited `rumble`), `Haptic` (constant + damper + friction, keepalive, revive) |
+| `sdl` | `sdl` | SDL 3.4.22 (statically linked): `Sdl` (hints, no video), `Devices` (rescan throttle that keeps plug events, spare interfaces skipped, force feedback of the wheel in use), `Device` (axes, buttons, hat, the gamepad view of a pad, `nav_bits`, rate-limited `rumble`), `Haptic` (constant + damper + friction, keepalive, revive) |
 | `group` | `group` | A game session's processes as one: `Group::spawn(cmd, &Tag)`, `terminate` (Linux `SIGTERM` to the group, Windows `WM_CLOSE` to the leader's windows), `kill`, `any_left`, `exited`/`wait_exit` (no reaping), `finish` (reap, kill and count the leftovers); Linux `terminate_one`, `members`; Windows `windows` (`Window::hide`/`focus`/`close`), `kill_under`, `Tag::cpus`, `logical_processor_information` |
-| `supervise` | `group` | `run(group, feed, watcher, Options)`: one game run, 10 ms poll, output to the log and a `Watcher`, stop → polite stop → grace → kill, leftovers; `Feed` and `Hold` (input kept open), `Outcome::ended_early` |
-| `feeder` | `feeder` (`sdl` + `group`) | The hubs' input thread: `InputService::start(pad_map, paddles)`, `Command::{Attach, Output, Detach}`, `Wire` (a game's line format; force feedback in `rea_launcher::wal::Ffb`), `Tuning` (strength, and the shaping of the game's forces: `rea_launcher::ffb::Shaping`), the game's force played on the device driving (a wheel's force feedback, or a pad's rumble), `Snapshot` (`nav`: the menu buttons down, for `hub::Input::from_pad`), `find_wheel`; feeds `Feeding` and `Scripted` |
+| `supervise` | `group` | `run(group, feed, watcher, Options)`: one game run, 10 ms poll, output to the log and a `Watcher`, stop -> polite stop -> grace -> kill, leftovers; `Feed` (`tick_group`) and `Hold` (input kept open), `Outcome::ended_early` |
+| `keyboard` | `feeder` | Focus-gated keyboard polling for a supervised session: Windows `GetForegroundWindow` + `GetAsyncKeyState`; Linux `dlopen("libxcb.so.1")` `xcb_query_keymap` (private inner XWayland server such as `gamescope`, or `_NET_WM_PID` focus check on a shared `DISPLAY`) |
+| `feeder` | `feeder` (`sdl` + `group`) | The hubs' input thread: `InputService::start(pad_map, paddles)`, `set_key_map`, `Command::{Attach, Output, Detach, KeyMap, SessionFocus}`, `Wire` (a game's line format; force feedback in `rea_launcher::wal::Ffb`), `Tuning` (strength, and the shaping of the game's forces: `rea_launcher::ffb::Shaping` with 250 Hz steering velocity damping), the game's force played on the device driving (a wheel's force feedback, or a pad's rumble), `Snapshot` (`nav`: the menu buttons down, for `hub::Input::from_pad`), `find_wheel`; feeds `Feeding` and `Scripted` |
 | `policy` | always | `Rescan`, `Retry`, `RumbleLimit`, `HapticPolicy`, `effect_params` ("from the west") |
 
 The pure halves live in `rea-launcher`: `wheel` (known wheels,
@@ -31,8 +32,8 @@ processes). See docs/playbooks/wheels-and-ffb.md.
 [dependencies]
 rea-launcher-native = { git = "https://github.com/akitaonrails/rea-launcher-sdk", tag = "v0.8.0" }
 # or, for a TeknoParrot-style hub: features = ["group"] (processes) or ["feeder"] (also SDL input)
-# or, with SDL (needs libsdl2-dev to build on Linux, SDL2.dll beside the exe on Windows):
-# rea-launcher-native = { git = "…", tag = "v0.8.0", features = ["sdl"] }
+# or, with SDL3 (built from source with CMake; dynamically loads libusb-1.0 when present):
+# rea-launcher-native = { git = "…", tag = "v0.17.0", features = ["sdl"] }
 ```
 
 ## Examples
@@ -156,6 +157,23 @@ assert!(push_right.direction[0] < 0 && push_right.level > 0);
   listed, a stale window handle is left alone.
 
 ## Migration
+
+v0.17.0: `sdl` moved from dynamically linked SDL2 (`sdl2 0.38`) to
+statically linked SDL 3.4.22 (`sdl3-sys 0.7.4+SDL-3.4.22`), with dynamic
+`libusb-1.0` loading so USB bulk-endpoint controllers (Nintendo Switch 2
+Pro Controller, `057e:2069`) initialise over USB
+(rea-teknoparrot-initial-d-series#32). `Device::instance`,
+`Haptic::instance()` and `policy::Retry` now use `u32` (`SDL_JoystickID`).
+Native launchers drop `libsdl2-dev`, `libSDL2-2.0.so.0`, `SDL2.dll` and
+`build-launcher.sh sdl2`, install `cmake pkg-config libudev-dev
+libusb-1.0-0-dev` on Linux runners, and ship `dist/sdl3/libusb-1.0.dll` +
+`dist/sdl3/libusb-COPYING.txt` (built by `build-launcher.sh windows`) in
+Windows packages (`THIRD_PARTY.md` credits SDL 3.4.22 under Zlib and
+`libusb 1.0.30` under LGPL-2.1-or-later). `feeder` also gains focus-gated
+keyboard driving (`InputService::set_key_map`, `rea_launcher::wheel::KeyMap`)
+and feeds `frame.controls.steer` into `GameShaper::shape_with_steer` for
+250 Hz direct-drive velocity damping (`CHANGELOG.md`,
+rea-teknoparrot-initial-d-series#34, rea-teknoparrot-sega-series#6).
 
 Unreleased: when a pad drives, the feeder plays the game's vibration
 (`wal` output 3, scaled by `Tuning::ffb_gain`) as the pad's rumble and

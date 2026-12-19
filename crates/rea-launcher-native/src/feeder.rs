@@ -25,11 +25,13 @@ use rea_launcher::ffb::{FfbOutput, GameShaper, Shaping};
 use rea_launcher::hub::HubPaths;
 use rea_launcher::wal::{Ffb, Out};
 use rea_launcher::wheel::{
-    Action, Binding, Control, Controls, DeviceId, DeviceState, Kind, PadInput, PadMap, PadSettings,
-    PedalAxis, Script, Source, SteeringLock, WheelButtons, WheelCandidate, WheelProfile,
-    WheelSettings, dinput::NoButtons, find_aux, guess_pedals, pick_wheel, read_pad,
+    Action, Binding, Control, Controls, DeviceId, DeviceState, KeyMap, KeyboardDriver, Kind,
+    PadInput, PadMap, PadSettings, PedalAxis, Script, Source, SteeringLock, WheelButtons,
+    WheelCandidate, WheelProfile, WheelSettings, dinput::NoButtons, find_aux, guess_pedals,
+    pick_wheel, read_pad,
 };
 
+use crate::keyboard::{KeyboardReader, SessionFocus};
 use crate::policy::HapticPolicy;
 use crate::sdl::{Device, Devices, Sdl};
 use crate::supervise::{self, Outputs};
@@ -179,6 +181,13 @@ pub enum Command {
     /// started with ([`InputService::set_pad_map`]); another type is
     /// ignored.
     PadMap(Box<dyn std::any::Any + Send>),
+    /// A new keyboard layout: the `KeyMap<B>` of the buttons the thread was
+    /// started with ([`InputService::set_key_map`]); another type is
+    /// ignored.
+    KeyMap(Box<dyn std::any::Any + Send>),
+    /// A refreshed focus snapshot of the running session
+    /// ([`Feeding`] -> `supervise::Feed::tick_group`).
+    SessionFocus(SessionFocus),
     /// A remapped wheel profile: the `WheelProfile<B>` of the buttons the
     /// thread was started with ([`InputService::set_wheel_profile`]).
     WheelProfile(Box<dyn std::any::Any + Send>),
@@ -354,6 +363,13 @@ impl InputService {
         let _ = self.tx.send(Command::PadMap(Box::new(map)));
     }
 
+    /// Reads the focused session's keyboard with `map` from now on (for
+    /// example after loading `key_*` overrides from `controls.cfg`); `B`
+    /// must be the buttons the thread was started with.
+    pub fn set_key_map<B: Control + Send>(&self, map: KeyMap<B>) {
+        let _ = self.tx.send(Command::KeyMap(Box::new(map)));
+    }
+
     /// Reads the connected wheel with `profile` from now on (the player
     /// remapped a wheel axis or button); `B` must be the buttons the thread
     /// was started with.
@@ -522,7 +538,13 @@ impl Fed {
             Shaping::NONE
         };
         let gain = self.tuning.gain_for(vid, pid);
-        let game = self.shaper.shape(frame.dt, self.ffb.0, gain, &shaping);
+        let game = self.shaper.shape_with_steer(
+            frame.dt,
+            frame.controls.steer,
+            self.ffb.0,
+            gain,
+            &shaping,
+        );
         self.wire.force(game, frame)
     }
 }
@@ -550,6 +572,11 @@ fn run<B: Control + Send>(
     let mut saved_cfgs: Vec<(WheelProfile<B>, String)> =
         load_saved_profiles(wheel_file.as_deref(), Some(&HubPaths::shared_wheel_file()));
     let mut devices = Devices::new(&sdl, HapticPolicy::default());
+    let mut key_map = KeyMap::defaults(&pad_map);
+    let mut custom_key_map = false;
+    let mut kb_driver = KeyboardDriver::default();
+    let mut kb_reader = KeyboardReader::new();
+    let mut session_focus = SessionFocus::default();
     let mut pads = PadSettings::new(pad_map);
     let mut wheels = WheelSettings::default();
     let mut profile: Option<WheelProfile<B>> = None;
@@ -563,6 +590,7 @@ fn run<B: Control + Send>(
                 Ok(Command::Attach { sink, wire, tuning }) => {
                     pads.stick_deadzone = stick_deadzone(tuning.deadzone);
                     wheels.lock = tuning.lock;
+                    kb_driver.reset();
                     fed = Some(Fed::new(sink, wire, tuning));
                 }
                 Ok(Command::Output(line)) => {
@@ -572,12 +600,27 @@ fn run<B: Control + Send>(
                 }
                 Ok(Command::Detach) => {
                     fed = None;
+                    session_focus = SessionFocus::default();
+                    kb_reader.detach();
+                    kb_driver.reset();
                     feedback.stop(&mut devices);
                 }
                 Ok(Command::PadMap(map)) => {
                     if let Ok(map) = map.downcast::<PadMap<B>>() {
                         pads.map = *map;
+                        if !custom_key_map {
+                            key_map = KeyMap::defaults(&pads.map);
+                        }
                     }
+                }
+                Ok(Command::KeyMap(map)) => {
+                    if let Ok(map) = map.downcast::<KeyMap<B>>() {
+                        key_map = *map;
+                        custom_key_map = true;
+                    }
+                }
+                Ok(Command::SessionFocus(focus)) => {
+                    session_focus = focus;
                 }
                 Ok(Command::WheelProfile(next)) => {
                     if let Ok(next) = next.downcast::<WheelProfile<B>>() {
@@ -666,6 +709,23 @@ fn run<B: Control + Send>(
             }
         }
         let driver = wheel.or(pad_driver);
+        let dt = since(&mut last);
+        let mut dpad = list.iter().fold(0, |bits, d| bits | d.dpad_bits());
+        if fed.is_some() {
+            match kb_reader.poll(&session_focus, key_map.bound_keys()) {
+                Some(keys) => {
+                    let (kb_controls, kb_pitch, kb_dpad) = kb_driver.step(dt, keys, &key_map);
+                    controls = controls.merge(kb_controls);
+                    if kb_pitch.abs() > pitch.abs() {
+                        pitch = kb_pitch;
+                    }
+                    dpad |= kb_dpad;
+                }
+                None => kb_driver.reset(),
+            }
+        } else {
+            kb_driver.reset();
+        }
         let snapshot = Snapshot {
             devices: list
                 .iter()
@@ -691,13 +751,16 @@ fn run<B: Control + Send>(
         let frame = Frame {
             controls,
             pitch,
-            dpad: list.iter().fold(0, |bits, d| bits | d.dpad_bits()),
-            dt: since(&mut last),
+            dpad,
+            dt,
         };
         if let Some(f) = fed.as_mut() {
             if f.send(&frame, REFRESH).is_err() {
                 // the game is gone: nothing may keep pulling the wheel
                 fed = None;
+                session_focus = SessionFocus::default();
+                kb_reader.detach();
+                kb_driver.reset();
                 feedback.stop(&mut devices);
             } else if let Some(d) = driver {
                 let out = f.force(&frame, list[d].id.vid, list[d].id.pid);
@@ -769,6 +832,8 @@ fn idle_without_sdl(rx: Receiver<Command>, shared: &Mutex<Snapshot>, quit: &Atom
             Ok(
                 Command::Output(_)
                 | Command::PadMap(_)
+                | Command::KeyMap(_)
+                | Command::SessionFocus(_)
                 | Command::WheelProfile(_)
                 | Command::ResetWheelProfile,
             )
@@ -907,12 +972,16 @@ fn resolve_wheel_profile<B: Control>(
     (profile, buttons)
 }
 
+/// How often [`Feeding`] refreshes the running session's focus snapshot.
+const FOCUS_POLL: Duration = Duration::from_millis(50);
+
 /// A run fed by the input thread (a [`supervise::Feed`]): the game's input
-/// goes to the thread, its force feedback lines too.
+/// goes to the thread, its force feedback lines and focus state too.
 pub struct Feeding {
     tx: Sender<Command>,
     wire: Option<Box<dyn Wire>>,
     tuning: Tuning,
+    last_focus: Option<Instant>,
 }
 
 impl Feeding {
@@ -921,6 +990,7 @@ impl Feeding {
             tx,
             wire: Some(wire),
             tuning,
+            last_focus: None,
         }
     }
 }
@@ -944,7 +1014,19 @@ impl supervise::Feed for Feeding {
         }))
     }
 
+    fn tick_group(&mut self, _ran: Duration, group: &crate::group::Group) {
+        let now = Instant::now();
+        if self
+            .last_focus
+            .is_none_or(|at| now.saturating_duration_since(at) >= FOCUS_POLL)
+        {
+            self.last_focus = Some(now);
+            let _ = self.tx.send(Command::SessionFocus(SessionFocus::of(group)));
+        }
+    }
+
     fn detach(&mut self) {
+        self.last_focus = None;
         let _ = self.tx.send(Command::Detach);
     }
 }
@@ -1087,10 +1169,28 @@ mod tests {
             f.force(&frame, dd.0, dd.1),
             FfbOutput {
                 constant: 16.0 * 0.004 * 0.5,
-                damper: 0.30 * 0.5,
+                damper: 0.35 * 0.5,
                 friction: 0.04 * 0.5,
                 rumble: 0.0,
             }
+        );
+
+        // Moving the wheel right (+steer velocity) on a direct-drive base
+        // subtracts 250 Hz software velocity damping directly from constant
+        // force so the base settles even when SDL_HAPTIC_DAMPER is ignored.
+        let moving = Frame {
+            controls: Controls {
+                steer: 0.08,
+                ..Controls::default()
+            },
+            dt: 0.004,
+            ..Frame::default()
+        };
+        let damped = f.force(&moving, dd.0, dd.1);
+        assert!(
+            damped.constant < (16.0 * 0.004 * 2.0) * 0.5 - 0.1,
+            "velocity damping opposed positive steering motion: {}",
+            damped.constant
         );
         let mut f = fed();
         f.output("out 0 1 -10000");

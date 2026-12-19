@@ -10,16 +10,25 @@ repository.workspace = true
 [dependencies]
 # Wheel and force-feedback types for the `sdl` feature.
 rea-launcher = { workspace = true, optional = true }
-# SDL2 joysticks, game controllers and haptics (the `sdl` feature). Links the
-# system SDL2 (libsdl2-dev on Debian/Ubuntu; SDL2.dll beside a Windows exe).
-sdl2 = { version = "0.38", optional = true }
+# SDL 3.4.22 joysticks, gamepads, haptics and HIDAPI (the `sdl` feature),
+# built from pinned pure-C source and linked statically (no SDL3.dll or
+# libSDL3.so.0 required; loads libusb-1.0 dynamically when present so
+# Switch 2 Pro Controllers initialise over USB).
+sdl3-sys = { version = "0.7.4", default-features = false, features = [
+    "build-from-source-static",
+    "no-default-subsystems",
+    "sdl-unix-console-build",
+    "sdl-joystick",
+    "sdl-haptic",
+    "sdl-hidapi",
+], optional = true }
 
 [features]
 default = ["child"]
 # `child::spawn_tied`: an emulator or game that dies with the launcher.
 child = []
-# `sdl`: devices, wheels, pads, haptics and rumble through SDL2.
-sdl = ["dep:sdl2", "dep:rea-launcher"]
+# `sdl`: devices, wheels, pads, haptics and rumble through SDL3.
+sdl = ["dep:sdl3-sys", "dep:rea-launcher"]
 # `group` and `supervise`: a game session's processes started, watched and
 # stopped as one group, tied to the launcher (the TeknoParrot hubs).
 group = [
@@ -30,8 +39,12 @@ group = [
     "windows-sys/Win32_UI_WindowsAndMessaging",
 ]
 # `feeder`: the input thread that feeds a game's input pipe from SDL
-# wheels and pads and plays its force feedback.
-feeder = ["sdl", "group"]
+# wheels, pads and the focused session's keyboard, and plays its force feedback.
+feeder = [
+    "sdl",
+    "group",
+    "windows-sys/Win32_UI_Input_KeyboardAndMouse",
+]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

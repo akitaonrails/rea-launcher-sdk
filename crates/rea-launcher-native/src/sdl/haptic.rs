@@ -1,4 +1,4 @@
-//! A wheel's force feedback through SDL's haptic API, set up as Wanszai's
+//! A wheel's force feedback through SDL3's haptic API, set up as Wanszai's
 //! wrappers do: autocentre off, gain 100 (the launcher scales strength
 //! itself), a constant force plus damper and friction conditions (no
 //! spring), parameters sent only when they change, the constant force
@@ -10,20 +10,26 @@ use std::ptr::NonNull;
 use std::time::Instant;
 
 use rea_launcher::ffb::FfbOutput;
-use sdl2::sys;
+use sdl3_sys::everything as sys;
 
 use super::{Device, error};
 use crate::policy::{EffectKind, EffectParams, HapticPolicy, changed, effect_params};
+
+/// `SDL_GetHapticFeatures` capability bits (`SDL_haptic.h`). Defined here as
+/// `u32` because `sdl3-sys` 0.7.4 wraps `SDL_HAPTIC_*` in a `u16` newtype and
+/// truncates bits 16 and above (`GAIN`, `AUTOCENTER`).
+const HAPTIC_GAIN: u32 = 1 << 16;
+const HAPTIC_AUTOCENTER: u32 = 1 << 17;
 
 /// Force feedback open on one device. Owned by [`super::Devices`], which
 /// closes it before the joystick it came from.
 pub struct Haptic {
     dev: NonNull<sys::SDL_Haptic>,
-    instance: i32,
+    instance: u32,
     policy: HapticPolicy,
-    constant: i32,
-    damper: Option<i32>,
-    friction: Option<i32>,
+    constant: sys::SDL_HapticEffectID,
+    damper: Option<sys::SDL_HapticEffectID>,
+    friction: Option<sys::SDL_HapticEffectID>,
     sent: FfbOutput,
     last_keepalive: Instant,
     last_check: Instant,
@@ -40,30 +46,32 @@ impl Haptic {
         // SAFETY: the joystick is open (device lives); the haptic handle
         // is checked for null and closed on every failure path.
         unsafe {
-            let dev = NonNull::new(sys::SDL_HapticOpenFromJoystick(device.raw()))
-                .ok_or_else(|| format!("SDL_HapticOpenFromJoystick: {}", error()))?;
+            let dev = NonNull::new(sys::SDL_OpenHapticFromJoystick(device.raw()))
+                .ok_or_else(|| format!("SDL_OpenHapticFromJoystick: {}", error()))?;
             let h = dev.as_ptr();
-            let caps = sys::SDL_HapticQuery(h);
-            if caps & sys::SDL_HAPTIC_AUTOCENTER != 0 {
-                sys::SDL_HapticSetAutocenter(h, 0);
+            let caps = sys::SDL_GetHapticFeatures(h);
+            if caps & HAPTIC_AUTOCENTER != 0 {
+                sys::SDL_SetHapticAutocenter(h, 0);
             }
-            if caps & sys::SDL_HAPTIC_GAIN != 0 {
-                sys::SDL_HapticSetGain(h, 100);
+            if caps & HAPTIC_GAIN != 0 {
+                sys::SDL_SetHapticGain(h, 100);
             }
-            let make = |kind: EffectKind, flag: u32| -> Option<i32> {
-                if caps & flag == 0 {
+            let make = |kind: EffectKind,
+                        flag: sys::SDL_HapticEffectType|
+             -> Option<sys::SDL_HapticEffectID> {
+                if caps & u32::from(flag.0) == 0 {
                     return None;
                 }
-                let mut effect = sdl_effect(&effect_params(kind, 0.0));
-                let id = sys::SDL_HapticNewEffect(h, &mut effect);
-                (id >= 0).then(|| {
-                    sys::SDL_HapticRunEffect(h, id, 1);
+                let effect = sdl_effect(&effect_params(kind, 0.0));
+                let id = sys::SDL_CreateHapticEffect(h, &effect);
+                (id.0 >= 0).then(|| {
+                    sys::SDL_RunHapticEffect(h, id, 1);
                     id
                 })
             };
             let Some(constant) = make(EffectKind::Constant, sys::SDL_HAPTIC_CONSTANT) else {
                 let why = format!("no constant force (capabilities {caps:#06x}): {}", error());
-                sys::SDL_HapticClose(h);
+                sys::SDL_CloseHaptic(h);
                 return Err(why);
             };
             let damper = make(EffectKind::Damper, sys::SDL_HAPTIC_DAMPER);
@@ -94,7 +102,7 @@ impl Haptic {
     }
 
     /// The SDL instance id of the device it drives.
-    pub fn instance(&self) -> i32 {
+    pub fn instance(&self) -> u32 {
         self.instance
     }
 
@@ -133,25 +141,25 @@ impl Haptic {
             if let Some(id) = id
                 && changed(new, old, eps)
             {
-                let mut effect = sdl_effect(&effect_params(kind, new));
+                let effect = sdl_effect(&effect_params(kind, new));
                 // SAFETY: the device and effect ids are ours and open.
-                unsafe { sys::SDL_HapticUpdateEffect(h, id, &mut effect) };
+                unsafe { sys::SDL_UpdateHapticEffect(h, id, &effect) };
             }
         }
         self.sent = *out;
         if now.saturating_duration_since(self.last_keepalive) >= self.policy.keepalive {
             self.last_keepalive = now;
             // SAFETY: as above.
-            unsafe { sys::SDL_HapticRunEffect(h, self.constant, 1) };
+            unsafe { sys::SDL_RunHapticEffect(h, self.constant, 1) };
         }
         if now.saturating_duration_since(self.last_check) >= self.policy.revive_check {
             self.last_check = now;
             for id in [self.damper, self.friction].into_iter().flatten() {
-                // SAFETY: as above. 0 = stopped (or the query is not
+                // SAFETY: as above. false = stopped (or the query is not
                 // supported, where running again is harmless).
                 unsafe {
-                    if sys::SDL_HapticGetEffectStatus(h, id) == 0 {
-                        sys::SDL_HapticRunEffect(h, id, 1);
+                    if !sys::SDL_GetHapticEffectStatus(h, id) {
+                        sys::SDL_RunHapticEffect(h, id, 1);
                     }
                 }
             }
@@ -162,7 +170,7 @@ impl Haptic {
     pub fn stop(&mut self) {
         self.apply(&FfbOutput::default());
         // SAFETY: the device is open.
-        unsafe { sys::SDL_HapticStopAll(self.dev.as_ptr()) };
+        unsafe { sys::SDL_StopHapticEffects(self.dev.as_ptr()) };
     }
 }
 
@@ -171,8 +179,8 @@ impl Drop for Haptic {
         // SAFETY: we opened it; closing destroys the effects. Linux frees
         // them with the fd anyway; stopping first is for Windows drivers.
         unsafe {
-            sys::SDL_HapticStopAll(self.dev.as_ptr());
-            sys::SDL_HapticClose(self.dev.as_ptr());
+            sys::SDL_StopHapticEffects(self.dev.as_ptr());
+            sys::SDL_CloseHaptic(self.dev.as_ptr());
         }
     }
 }
@@ -183,13 +191,13 @@ fn sdl_effect(p: &EffectParams) -> sys::SDL_HapticEffect {
     // start, and the variant written below is the one its type names.
     let mut e: sys::SDL_HapticEffect = unsafe { std::mem::zeroed() };
     let direction = sys::SDL_HapticDirection {
-        type_: sys::SDL_HAPTIC_CARTESIAN as u8,
+        r#type: sys::SDL_HAPTIC_CARTESIAN,
         dir: p.direction,
     };
     match p.kind {
         EffectKind::Constant => {
             e.constant = sys::SDL_HapticConstant {
-                type_: sys::SDL_HAPTIC_CONSTANT as u16,
+                r#type: sys::SDL_HAPTIC_CONSTANT,
                 direction,
                 length: sys::SDL_HAPTIC_INFINITY,
                 delay: 0,
@@ -209,7 +217,7 @@ fn sdl_effect(p: &EffectParams) -> sys::SDL_HapticEffect {
                 sys::SDL_HAPTIC_FRICTION
             };
             e.condition = sys::SDL_HapticCondition {
-                type_: flag as u16,
+                r#type: flag,
                 direction,
                 length: sys::SDL_HAPTIC_INFINITY,
                 delay: 0,
@@ -233,11 +241,14 @@ mod tests {
 
     #[test]
     fn the_sdl_effect_says_the_force_comes_from_the_west() {
+        assert_eq!(HAPTIC_GAIN, 0x1_0000);
+        assert_eq!(HAPTIC_AUTOCENTER, 0x2_0000);
+
         let e = sdl_effect(&effect_params(EffectKind::Constant, 0.5));
         // SAFETY: sdl_effect filled the constant variant.
         let c = unsafe { e.constant };
-        assert_eq!(u32::from(c.type_), sys::SDL_HAPTIC_CONSTANT);
-        assert_eq!(c.direction.type_, sys::SDL_HAPTIC_CARTESIAN as u8);
+        assert_eq!(c.r#type.0, sys::SDL_HAPTIC_CONSTANT.0);
+        assert_eq!(c.direction.r#type.0, sys::SDL_HAPTIC_CARTESIAN.0);
         assert!(c.direction.dir[0] < 0, "from the west");
         assert!(c.level > 0, "so a positive level pushes right");
         assert_eq!(c.length, sys::SDL_HAPTIC_INFINITY);
@@ -245,10 +256,10 @@ mod tests {
         let e = sdl_effect(&effect_params(EffectKind::Friction, 1.0));
         // SAFETY: sdl_effect filled the condition variant.
         let f = unsafe { e.condition };
-        assert_eq!(u32::from(f.type_), sys::SDL_HAPTIC_FRICTION);
+        assert_eq!(f.r#type.0, sys::SDL_HAPTIC_FRICTION.0);
         assert_eq!(f.left_coeff, [32767; 3]);
         // SAFETY: as above.
         let d = unsafe { sdl_effect(&effect_params(EffectKind::Damper, 0.0)).condition };
-        assert_eq!(u32::from(d.type_), sys::SDL_HAPTIC_DAMPER);
+        assert_eq!(d.r#type.0, sys::SDL_HAPTIC_DAMPER.0);
     }
 }

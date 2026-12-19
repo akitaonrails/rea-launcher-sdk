@@ -69,7 +69,7 @@ own-fix-draft readme-sections readme-order readme-contributing readme-links
 readme-versions agents-pointer agents-duplicate sdk-workflows sdk-tag lld
 wine-tests look-flag look-sizes option-tests quit-paths issue-unknown-edition
 issue-bug-report sdk-update windows-subsystem bad-command-line action-flags exe-resources
-remote-injection release-notes watch-pins unwatched-pins innoextract wal-payloads known-folders process-listing
+remote-injection release-notes watch-pins unwatched-pins innoextract wal-payloads known-folders sdl3-packaging process-listing
 real-game-gated drm-exception virtual-store dll-unwind waivers'
 
 # rule ID: sets SEV (error|warn), SINCE (SDK tag or empty), FIX and WHY.
@@ -202,6 +202,9 @@ rule() {
     known-folders) SEV=error SINCE=v0.16.0
       WHY='Windows 11 with OneDrive Known Folder Move redirects FOLDERID_Documents (CSIDL_PERSONAL) to %USERPROFILE%\OneDrive\Documents while leaving %USERPROFILE% unchanged. Joining USERPROFILE or PUBLIC with "Documents" or "Saved Games" wrote SRRLauncher'"'"'s config.ini where SEGA Rally_SSE1.exe never looked, crashing at Press Any Button (rea-sega-rally-revo#14).'
       FIX='call rea_launcher_win32::known_folder::{documents, public_documents, saved_games} (and legacy_documents() only when carrying over a file an older launcher wrote)' ;;
+    sdl3-packaging) SEV=error SINCE=v0.17.0
+      WHY='rea-launcher-native statically links SDL 3.4.22 (sdl3-sys) and loads libusb-1.0 dynamically so USB HID gamepads such as the Nintendo Switch 2 Pro Controller initialize over USB (rea-teknoparrot-initial-d-series#32). Shipping top-level SDL2.dll or lib/libSDL2-2.0.so* leaves dead SDL2 binaries in the archive, and omitting libusb-1.0.dll from the Windows package drops USB HID initialization.'
+      FIX='remove top-level SDL2.dll, lib/libSDL2-2.0.so* and SDL2 licence files from the packaging allowlists and scripts, build libusb with sdk/packaging/build-launcher.sh libusb dist/sdl3, and ship libusb-1.0.dll plus licenses/libusb-COPYING.txt (crates/rea-launcher-native/README.md, "MIGRATION")' ;;
     innoextract) SEV=error
       WHY='A launcher that unpacks a game'"'"'s installer runs the bundled innoextract.exe (docs/playbooks/installers.md). Without its pins the package ships without it (or with an unverified copy), and without a THIRD_PARTY.md entry its zlib licence and the Boost, liblzma and libstdc++ texts go uncredited.'
       FIX='add the two pin lines (innoextract and innoextract-exe; sdk/packaging/innoextract.sh innoextract_pins prints them) to packaging/third-party.txt, bundle it with innoextract_bundle, and list innoextract 1.9 with its licences in THIRD_PARTY.md' ;;
@@ -872,6 +875,31 @@ awk '
 while IFS= read -r where; do
   emit known-folders "$where" "joins USERPROFILE or PUBLIC with Documents or Saved Games instead of rea_launcher_win32::known_folder"
 done < "$T/known-folders"
+
+# --- SDL3 static link + libusb-1.0.dll packaging (rea-launcher-native >= v0.17.0) ------------------
+NATIVE_SDL=''
+for mf in Cargo.toml crates/*/Cargo.toml; do
+  [ -f "$mf" ] || continue
+  if awk '!/^[ \t]*#/ && /rea-launcher-native/ && /"(sdl|feeder)"/ { found = 1 } END { exit !found }' "$mf"; then
+    NATIVE_SDL=1
+    break
+  fi
+done
+if [ -n "$NATIVE_SDL" ]; then
+  for f in packaging/*allow*; do
+    [ -f "$f" ] || continue
+    grep -nE '^[[:space:]]*(SDL2\.dll|lib/libSDL2-2\.0\.so|(licenses/)?SDL2-(LICENSE|copyright)\.txt)([[:space:]]|$)' "$f" | while IFS=: read -r n line; do
+      echo "$f:$n ${line%%[[:space:]]*}"
+    done
+  done > "$T/stale-sdl2"
+  while read -r at entry; do
+    [ -n "$at" ] || continue
+    emit sdl3-packaging "$at" "ships stale SDL2 file '$entry' alongside statically linked SDL3 in rea-launcher-native"
+  done < "$T/stale-sdl2"
+  if [ -f packaging/allowlist-windows.txt ] && ! grep -qE '^[[:space:]]*libusb-1\.0\.dll([[:space:]]|$)' packaging/allowlist-windows.txt; then
+    emit sdl3-packaging packaging/allowlist-windows.txt "uses rea-launcher-native SDL3 input without shipping libusb-1.0.dll in packaging/allowlist-windows.txt"
+  fi
+fi
 
 # --- secrets: other processes' command lines and environments ---------------------------------------
 # Scripts, test harnesses and workflows (not docs) of this repository:

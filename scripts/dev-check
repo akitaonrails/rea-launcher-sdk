@@ -63,12 +63,12 @@ if have cargo; then
   # rea-launcher-native's `group` feature (the hubs' sessions): its own tests.
   check "cargo test (rea-launcher-native, group)" cargo test -p rea-launcher-native --features group --locked
   check "cargo clippy (rea-launcher-native, group)" cargo clippy -p rea-launcher-native --features group --all-targets --locked -- -D warnings
-  # rea-launcher-native's `sdl` feature links the system SDL2.
-  if have pkg-config && pkg-config --exists sdl2; then
+  # rea-launcher-native's `sdl` feature builds SDL3 from source with CMake and a C compiler.
+  if have cmake && have cc; then
     check "cargo test (rea-launcher-native, sdl, feeder)" cargo test -p rea-launcher-native --features sdl,feeder --locked
     check "cargo clippy (rea-launcher-native, sdl, feeder)" cargo clippy -p rea-launcher-native --features sdl,feeder --all-targets --locked -- -D warnings
   else
-    skip "rea-launcher-native sdl feature" "SDL2 development files not found (libsdl2-dev, SDL2-devel or sdl2)"
+    skip "rea-launcher-native sdl feature" "cmake or cc not found (cmake and a C compiler build SDL3)"
   fi
   if why=$(win_target i686-pc-windows-gnu i686-w64-mingw32-gcc); then
     check "cargo clippy (i686 Windows)" cargo clippy --workspace --all-targets --locked --target i686-pc-windows-gnu -- -D warnings
@@ -77,7 +77,11 @@ if have cargo; then
     skip "cargo clippy (i686 Windows)" "$why"
   fi
   if why=$(win_target x86_64-pc-windows-gnu x86_64-w64-mingw32-gcc); then
-    check "cargo clippy (rea-launcher-native, x86_64 Windows)" cargo clippy -p rea-launcher-native --features group --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
+    if have cmake; then
+      check "cargo clippy (rea-launcher-native, x86_64 Windows)" cargo clippy -p rea-launcher-native --features sdl,feeder --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
+    else
+      check "cargo clippy (rea-launcher-native, x86_64 Windows)" cargo clippy -p rea-launcher-native --features group --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
+    fi
   else
     skip "cargo clippy (rea-launcher-native, x86_64 Windows)" "$why"
   fi
@@ -131,7 +135,11 @@ fi
 if have cargo && have wine && why=$(win_target x86_64-pc-windows-gnu x86_64-w64-mingw32-gcc); then
   # The hub launchers ship x86_64 builds: linkfarm's junctions and copies.
   check "wine-test (x86_64, rea-launcher, all features)" sh scripts/wine-test --target x86_64-pc-windows-gnu --locked -p rea-launcher --all-features
-  check "wine-test (x86_64, rea-launcher-native)" sh scripts/wine-test --target x86_64-pc-windows-gnu --locked -p rea-launcher-native --features group
+  if have cmake; then
+    check "wine-test (x86_64, rea-launcher-native)" sh scripts/wine-test --target x86_64-pc-windows-gnu --locked -p rea-launcher-native --features sdl,feeder
+  else
+    check "wine-test (x86_64, rea-launcher-native)" sh scripts/wine-test --target x86_64-pc-windows-gnu --locked -p rea-launcher-native --features group
+  fi
 elif have cargo && have wine; then
   skip "wine-test (x86_64, rea-launcher-native)" "$why"
 fi

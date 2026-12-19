@@ -31,8 +31,8 @@ use windows_sys::Win32::System::Threading::{
     TerminateProcess,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumThreadWindows, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
-    SW_HIDE, SetForegroundWindow, ShowWindow, WM_CLOSE,
+    EnumThreadWindows, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+    IsWindowVisible, PostMessageW, SW_HIDE, SetForegroundWindow, ShowWindow, WM_CLOSE,
 };
 use windows_sys::core::BOOL;
 
@@ -196,6 +196,41 @@ impl Group {
     pub fn windows(&self) -> Vec<Window> {
         let snap = snapshot();
         windows_of(&snap, &self.processes(&snap))
+    }
+
+    /// Whether the desktop's foreground window belongs to a running process of
+    /// this session (never the launcher itself).
+    #[cfg(feature = "feeder")]
+    pub(crate) fn has_foreground_window(&self) -> bool {
+        // SAFETY: plain Win32 query calls with local out-parameter.
+        let (fg_pid, me) = unsafe {
+            let fg = GetForegroundWindow();
+            if fg.is_null() {
+                return false;
+            }
+            let mut pid = 0u32;
+            if GetWindowThreadProcessId(fg, &mut pid) == 0 || pid == 0 {
+                return false;
+            }
+            (pid, GetCurrentProcessId())
+        };
+        if fg_pid == me {
+            return false;
+        }
+        if fg_pid == self.id() && self.child_running() {
+            return true;
+        }
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|j| j.processes().contains(&fg_pid))
+        {
+            return true;
+        }
+        let snap = snapshot();
+        self.descendants(&snap)
+            .iter()
+            .any(|&(pid, _)| pid == fg_pid)
     }
 
     pub fn kill_under(&self, dir: &Path) -> usize {

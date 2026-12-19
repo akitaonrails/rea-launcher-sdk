@@ -1,26 +1,28 @@
 #!/bin/sh
 # rea-launcher-sdk packaging/build-launcher.sh: builds a native launcher's
-# packages for Linux, or for x86_64 Windows with the SDK's pinned SDL2
-# MinGW package (rea-launcher-native's `sdl` feature links SDL2).
+# packages for Linux, or for x86_64 Windows with SDL3 statically linked and
+# the SDK's pinned libusb-1.0.dll built for dynamic loading (Switch 2 Pro
+# Controller over USB).
 #
 #   build-launcher.sh [--root DIR] linux PACKAGE...    target/release/PACKAGE
 #   build-launcher.sh [--root DIR] windows PACKAGE...  target/x86_64-pc-windows-gnu/release/PACKAGE.exe
-#                                                      (+ dist/sdl2/SDL2.dll)
-#   build-launcher.sh [--root DIR] sdl2                only fetch SDL2 into dist/sdl2
-#                                                      (for the Windows-target tests)
+#                                                      (+ dist/sdl3/libusb-1.0.dll,
+#                                                       dist/sdl3/libusb-COPYING.txt)
+#   build-launcher.sh [--root DIR] libusb              only build libusb-1.0.dll into dist/sdl3
 #
 # DIR is the launcher's workspace (default: the current folder); target/
-# is $CARGO_TARGET_DIR when set. SDL2 comes through pins.sh (checked by
+# is $CARGO_TARGET_DIR when set. libusb comes through pins.sh (checked by
 # SHA-256, `.part` downloads, mirrors, the pin cache, REA_NO_FETCH) from
-# sdl2.pins beside this script, or $SDL2_PINS. The Windows build needs
-# MinGW-w64 and LLD; lld is passed here because CARGO_ENCODED_RUSTFLAGS
-# (one flag per field, so a folder with spaces stays one argument)
-# replaces .cargo/config.toml's rustflags. Prints each built file's path.
+# sdl3.pins beside this script, or $SDL3_PINS. The Windows build needs
+# MinGW-w64, LLD, CMake and Make; lld is passed here because
+# CARGO_ENCODED_RUSTFLAGS (one flag per field, so a folder with spaces stays
+# one argument) replaces .cargo/config.toml's rustflags. Prints each built
+# file's path.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 . "$HERE/pins.sh"
 die() { echo "build-launcher: $*" >&2; exit 1; }
-usage() { die "usage: build-launcher.sh [--root DIR] linux|windows|sdl2 [PACKAGE...]"; }
+usage() { die "usage: build-launcher.sh [--root DIR] linux|windows|libusb [PACKAGE...]"; }
 
 root=$(pwd -P)
 if [ "${1:-}" = --root ]; then
@@ -33,20 +35,35 @@ what=$1; shift
 target_dir=${CARGO_TARGET_DIR:-$root/target}
 TRIPLE=x86_64-pc-windows-gnu
 
-# Fetches and unpacks the pinned SDL2 MinGW package into dist/sdl2; prints
-# its x86_64 folder (bin/SDL2.dll, lib/).
-fetch_sdl2() {
-  dir=$root/dist/sdl2
-  archive=$(PIN_FILE=${SDL2_PINS:-$HERE/sdl2.pins} PIN_DIR='' pin_fetch sdl2-mingw "$dir") \
-    || die "SDL2 could not be fetched (see above)"
-  # SDL2-devel-2.32.10-mingw.tar.gz unpacks to SDL2-2.32.10/
-  version=$(basename "$archive" | sed -n 's/^SDL2-devel-\(.*\)-mingw\.tar\.gz$/\1/p')
-  [ -n "$version" ] || die "unexpected SDL2 package name $(basename "$archive")"
-  pkg=$dir/SDL2-$version/x86_64-w64-mingw32
-  [ -f "$pkg/bin/SDL2.dll" ] || tar xzf "$archive" -C "$dir" || die "unpacking $archive"
-  [ -f "$pkg/bin/SDL2.dll" ] || die "no x86_64 SDL2.dll in $archive"
-  cp "$pkg/bin/SDL2.dll" "$dir/SDL2.dll"
-  printf '%s\n' "$pkg"
+# Fetches and cross-compiles the pinned libusb source into dist/sdl3/prefix
+# and copies libusb-1.0.dll + libusb-COPYING.txt into dist/sdl3; prints the
+# prefix folder for CMake and pkg-config.
+build_libusb() {
+  command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 || die "x86_64-w64-mingw32-gcc not found (MinGW-w64)"
+  dir=$root/dist/sdl3
+  archive=$(PIN_FILE=${SDL3_PINS:-$HERE/sdl3.pins} PIN_DIR='' pin_fetch libusb "$dir") \
+    || die "libusb could not be fetched (see above)"
+  version=$(basename "$archive" | sed -n 's/^libusb-\(.*\)\.tar\.bz2$/\1/p')
+  [ -n "$version" ] || die "unexpected libusb archive name $(basename "$archive")"
+  src=$dir/libusb-$version
+  prefix=$dir/prefix
+  if [ ! -f "$prefix/bin/libusb-1.0.dll" ] || [ ! -f "$prefix/include/libusb-1.0/libusb.h" ]; then
+    rm -rf "$src" "$prefix"
+    tar xjf "$archive" -C "$dir" || die "unpacking $archive"
+    (
+      cd "$src"
+      CC=x86_64-w64-mingw32-gcc CFLAGS="-O2" LDFLAGS="-fuse-ld=lld -s" \
+        ./configure --host=x86_64-w64-mingw32 --prefix="$prefix" \
+        --enable-shared --disable-static >&2 || exit 1
+      make -j"${JOBS:-4}" >&2 || exit 1
+      make install >&2 || exit 1
+    ) || die "building libusb from $archive"
+  fi
+  [ -f "$prefix/bin/libusb-1.0.dll" ] || die "no libusb-1.0.dll built from $archive"
+  [ -f "$src/COPYING" ] || die "no COPYING in $archive"
+  cp "$prefix/bin/libusb-1.0.dll" "$dir/libusb-1.0.dll"
+  cp "$src/COPYING" "$dir/libusb-COPYING.txt"
+  printf '%s\n' "$prefix"
 }
 
 pkgs=''
@@ -56,10 +73,10 @@ for p; do
 done
 
 case $what in
-sdl2)
+libusb)
   [ $# -eq 0 ] || usage
-  fetch_sdl2 >/dev/null
-  echo "build-launcher: $root/dist/sdl2/SDL2.dll"
+  build_libusb >/dev/null
+  echo "build-launcher: $root/dist/sdl3/libusb-1.0.dll"
   ;;
 linux)
   [ $# -ge 1 ] || usage
@@ -69,17 +86,21 @@ linux)
   ;;
 windows)
   [ $# -ge 1 ] || usage
-  command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 || die "x86_64-w64-mingw32-gcc not found (MinGW-w64)"
-  sdl=$(fetch_sdl2)/lib
-  # with --target, these reach only the Windows build, not build scripts
-  CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037' -C link-arg=-fuse-ld=lld -L "$sdl")
+  prefix=$(build_libusb)
+  # with --target, rustflags reach only the Windows build, not build scripts
+  CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037' -C link-arg=-fuse-ld=lld)
   CARGO_ENCODED_RUSTFLAGS=${CARGO_ENCODED_RUSTFLAGS%?}
-  export CARGO_ENCODED_RUSTFLAGS
+  CMAKE_PREFIX_PATH=$prefix
+  CMAKE_PREFIX_PATH_x86_64_pc_windows_gnu=$prefix
+  PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig
+  PKG_CONFIG_PATH=''
+  export CARGO_ENCODED_RUSTFLAGS CMAKE_PREFIX_PATH CMAKE_PREFIX_PATH_x86_64_pc_windows_gnu \
+    PKG_CONFIG_LIBDIR PKG_CONFIG_PATH
   # shellcheck disable=SC2086 # package names checked above
   cargo build --release --locked $pkgs --target "$TRIPLE" --manifest-path "$root/Cargo.toml"
   for p; do echo "build-launcher: $target_dir/$TRIPLE/release/$p.exe"; done
   ;;
 *)
-  die "unknown target '$what' (linux, windows or sdl2)"
+  die "unknown target '$what' (linux, windows or libusb)"
   ;;
 esac

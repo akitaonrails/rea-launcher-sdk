@@ -55,15 +55,15 @@ after=$(cd "$GOOD" && find . -type f -exec cksum {} + | LC_ALL=C sort)
 [ "$before" = "$after" ] && [ -z "$(cd "$GOOD" && find . -newer "$CHECK" -name '*.tmp')" ] \
   && ok "read-only: the repository is unchanged" || bad "the check changed the repository"
 
-# sdk-sync vendors the hub launchers' build helper and SDL2 pin into every
-# launcher: a launcher that doesn't use them is not flagged for them.
+# sdk-sync vendors the hub launchers' build helper and SDL3 libusb pin into
+# every launcher: a launcher that doesn't use them is not flagged for them.
 fresh; mkdir -p "$L/sdk/packaging"
-cp "$ROOT/packaging/sdl2.pins" "$ROOT/packaging/build-launcher.sh" "$ROOT/packaging/pins.sh" "$L/sdk/packaging/"
+cp "$ROOT/packaging/sdl3.pins" "$ROOT/packaging/build-launcher.sh" "$ROOT/packaging/pins.sh" "$L/sdk/packaging/"
 run "$L"
 if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q '^launcher-check: 0 error(s), 0 warning(s)'; then
-  ok "the vendored build-launcher.sh and sdl2.pins are not flagged"
+  ok "the vendored build-launcher.sh and sdl3.pins are not flagged"
 else
-  bad "vendored build-launcher.sh and sdl2.pins: $out"
+  bad "vendored build-launcher.sh and sdl3.pins: $out"
 fi
 
 # --- golden snapshots -----------------------------------------------------------------
@@ -298,6 +298,16 @@ fresh; printf '\npub fn docs() -> std::path::PathBuf { std::path::PathBuf::from(
 expect "hardcoded USERPROFILE\\Documents before v0.16.0" warn known-folders
 replace "$L/sdk/VERSION" 'tag=v0.4.0' 'tag=v0.16.0'
 expect "hardcoded USERPROFILE\\Documents on SDK v0.16.0 (srr#14)" error known-folders
+
+fresh
+printf 'rea-launcher-native = { git = "https://github.com/akitaonrails/rea-launcher-sdk", tag = "v0.4.0", default-features = false, features = ["feeder"] }\n' >> "$L/Cargo.toml"
+printf 'fx-launcher.exe\nSDL2.dll\n' > "$L/packaging/allowlist-windows.txt"
+expect "stale SDL2.dll and missing libusb-1.0.dll before v0.17.0" warn sdl3-packaging
+replace "$L/sdk/VERSION" 'tag=v0.4.0' 'tag=v0.17.0'
+replace "$L/Cargo.toml" 'tag = "v0.4.0"' 'tag = "v0.17.0"'
+expect "stale SDL2.dll and missing libusb-1.0.dll on SDK v0.17.0 (initial-d#32)" error sdl3-packaging
+printf 'fx-launcher.exe\nlibusb-1.0.dll\n' > "$L/packaging/allowlist-windows.txt"
+run "$L"; printf '%s\n' "$out" | grep -q 'sdl3-packaging' && bad "clean SDL3 allowlist: $out" || ok "SDL3 allowlist with libusb-1.0.dll passes"
 
 # --- in-game DLLs: built to unwind ------------------------------------------------------------------
 dll_dep() { # a launcher that ships the in-game wheel layer
