@@ -37,7 +37,7 @@ made that copy the reference.
 | `testing` | Golden snapshots for launcher tests: `snapshot!`, version as `<version>`, CRLF-proof |
 | `catalog` | A hub launcher's game table as data: `Title` (id, main file, editions), `Edition` (`Ident::Sha256`/`ChdSha1`), `Support`, `Host::current`, `identify`, `check_table` |
 | `library` | Finding those games in library folders: `Library::scan`/`probe_dir` → `Scan { entries, problems }`, a shared `HashCache`, `Extra` images by extension and size, `chd_sha1` |
-| `gamescope` | `Size`, `fit`, `Upscaler`, `Crt`, the gamescope arguments (`Picture::args`, headless → `linear`), the ReShade `effect_home`, `CommandLine` (gamescope → bubblewrap read-only binds, a missing folder skipped, the session's `writable` folders inside them bound back → `taskset` → game) |
+| `gamescope` | `Size`, `fit`, `Upscaler`, `Crt`, `in_gamescope`, the gamescope arguments (`Picture::args`, headless -> `linear`), the ReShade `effect_home`, `CommandLine` (`argv` / `argv_for`: optional outer gamescope -> `NO_WSI` -> bubblewrap read-only binds, a missing folder skipped, the session's `writable` folders inside them bound back -> `taskset` -> game) |
 | `cpus` | Alike CPUs for a game that needs them: `uniform_cpus`, from sysfs (`linux_cpus`) or a Windows `GetLogicalProcessorInformationEx` buffer (`windows_cpus`) |
 | `wal` | windowsarcadeloader's input pipe (`Stick::line`, `buttons` through the launcher's bit table, `button::*`), its outputs (`Out`, `Ffb`) and `free_port_block` |
 | `session` | One game run: `early_end` (a start that failed, with the log's errors), `WindowWatch` (a closed game window, debounced), `strip_ansi`, `default_interface` |
@@ -222,7 +222,7 @@ assert_eq!(merged, "dinput8,d3d9=n,b;xinput1_3=n");
 let env: Vec<_> = std::env::vars_os().collect();
 let for_game = wine::dll_overrides_for("d3d9=n,b", &env);
 # let _ = for_game;
-let seed = wine::SDL_ONLY; // under wine::WINEBUS_KEY, only where absent
+let seed = wine::SDL_MAPPED; // under wine::WINEBUS_KEY, only where absent (or SDL_ONLY without winexinput)
 # let _ = (seed, wine::is_wine_env());
 ```
 

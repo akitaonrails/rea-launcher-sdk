@@ -171,9 +171,10 @@ impl Merge {
             }
             ([Some(wheel.clone()), pedals.cloned()], false)
         } else {
-            let mut fresh = self.watch[0].see(now, wheel, true);
+            let wheel_vid = self.devices[0].id.vid;
+            let mut fresh = self.watch[0].see_for(now, wheel, Some(wheel_vid));
             if let Some(state) = pedals {
-                fresh |= self.watch[1].see(now, state, false);
+                fresh |= self.watch[1].see_for(now, state, None);
             }
             let rest = |w: &rig::RestWatch, axes: usize| {
                 Some(w.rest().cloned().unwrap_or(DeviceState {
@@ -531,5 +532,39 @@ mod tests {
     fn devices_are_kinds_by_rig() {
         assert_eq!(csl().kind, Kind::Wheel);
         assert_eq!(pedals().kind, Kind::Other);
+    }
+
+    #[test]
+    fn logitech_rs50_rest_watch_reads_brake_on_rz_instead_of_rx() {
+        let resting = state(&[0, 32_767, 0, 32_767, 32_767, 32_767, 32_767, 32_767], &[]);
+        let rs50 = Device {
+            id: DeviceId {
+                name: "RS50 Base for PC".into(),
+                vid: 0x046d,
+                pid: 0xc276,
+                guid: "{rs50}".into(),
+            },
+            kind: Kind::Wheel,
+            axes: 8,
+            buttons: 92,
+            ffb: true,
+            initial: resting.clone(),
+            state: resting.clone(),
+        };
+        let mut m = Merge::new(Setup::default(), None, rs50, None);
+        let t0 = start();
+        m.reading(t0, Some((&resting, 0)), None);
+        let t1 = t0 + rig::REST_HOLD;
+        m.reading(t1, Some((&resting, 0)), None);
+        let braking = state(
+            &[0, 32_767, 0, 32_767, 32_767, -32_768, 32_767, 32_767],
+            &[],
+        );
+        let r = m.reading(t1 + GUESS_WINDOW, Some((&braking, 0)), None);
+        assert_eq!(
+            (r.axes[2], r.axes[3]),
+            (-1.0, 1.0),
+            "brake on Rz reaches virtual brake"
+        );
     }
 }

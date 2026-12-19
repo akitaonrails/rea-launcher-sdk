@@ -9,6 +9,69 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-19
+
+### Migration
+
+- **`launcher-check`'s `known-folders` rule now fails a launcher that joins
+  `USERPROFILE` or `PUBLIC` with `"Documents"` or `"Saved Games"`** instead
+  of calling `rea_launcher_win32::known_folder::{documents,
+  public_documents, saved_games}`. On Windows 11 with OneDrive Known Folder
+  Move, `FOLDERID_Documents` (`CSIDL_PERSONAL`) lives under
+  `%USERPROFILE%\OneDrive\Documents` while `%USERPROFILE%` does not change,
+  so a launcher that built `%USERPROFILE%\Documents` wrote its configuration
+  where `shell32` games never read it (rea-sega-rally-revo#14). Who: SRR,
+  DiRT, CMR1, CMR3 and OutRun 2006 as of 2026-12-19. Do: replace
+  `USERPROFILE`/`PUBLIC` path joins for `Documents` and `Saved Games` with
+  `rea_launcher_win32::known_folder::{documents, public_documents,
+  saved_games}` (using `legacy_documents()` only to carry over a file an
+  older launcher wrote). Verify: `sdk/scripts/launcher-check` has no
+  `known-folders` error, and `sdk/scripts/wine-test` passes.
+- **Linux hubs running inside an outer gamescope session (SteamOS / Steam
+  Deck Gaming Mode)** should pass `!headless && !gamescope::in_gamescope()`
+  to `gamescope::CommandLine::argv_for` so they do not start a nested
+  `gamescope` under `ENABLE_GAMESCOPE_WSI=1` and trigger the Vulkan WSI
+  `CreateSwapchainKHR: Creating swapchain for non-Gamescope swapchain` popup
+  (rea-teknoparrot-initial-d-series#46). Who: Initial D, Sega and Wangan
+  hubs. Do: replace `line.argv(program, args)` with
+  `line.argv_for(headless || !gamescope::in_gamescope(), program, args)` in
+  `session.rs`. Verify: unit test with `GAMESCOPE_WAYLAND_DISPLAY=gamescope-0`
+  confirms `argv[0]` is `env` (keeping `NO_WSI`, `bwrap` and `taskset`)
+  rather than `gamescope`.
+
+### Added
+
+- `rea_launcher_win32::known_folder`: `documents`, `legacy_documents`,
+  `public_documents` and `saved_games` (`SHGetKnownFolderPath` ->
+  `SHGetFolderPathW` -> `USERPROFILE`/`PUBLIC` fallback), plus pure
+  `documents_from_env`, `public_documents_from_env` and
+  `saved_games_from_env` helpers and `launcher-check` rule `known-folders`
+  (rea-sega-rally-revo#14).
+- `rea_launcher::gamescope::in_gamescope` (`in_gamescope_from`) and
+  `CommandLine::argv_for(use_gamescope, program, args)` so native Linux hubs
+  skip a nested `gamescope` inside SteamOS Gaming Mode while keeping
+  `NO_WSI`, bubblewrap read-only library binds and `taskset`
+  (rea-teknoparrot-initial-d-series#46).
+- `rea_launcher::wine::SDL_MAPPED`: winebus baseline with `DisableHidraw=1`,
+  `DisableInput=1`, `Enable SDL=1` and `Map Controllers=1` so `winexinput.sys`
+  exposes SDL gamepads to XInput games and wrappers such as
+  `OutRun2006Tweaks` and Xidi (rea-outrun-2006#11).
+- `rea_launcher::hub::HubConfig::remove_library(&mut self, dir)` matching
+  either the stored path or its resolved absolute path
+  (rea-teknoparrot-sega-series#13).
+- `AGENTS.md` and `docs/STANDARDS.md` now explicitly require checking
+  sibling `rea-*` launchers for every bug fix and placing shared fixes in
+  `rea-launcher-sdk` first.
+
+### Fixed
+
+- `rea_launcher::wheel::known::direct_drive` now includes Logitech's RS50
+  direct-drive wheel base (`046d:c276`, `"RS50 Base for PC"`), and
+  `rea_launcher::wheel::rig` (`rig::profile` and `RestWatch::see_for`, used
+  by `rea-launcher-dinput`) picks `lY` (1) and `lRz` (5) for accelerator and
+  brake on Logitech DirectInput wheels even when rim dual-clutch paddles on
+  `lRx` (3) and `lRy` (4) also rest at `+32767` (rea-outrun-2006#7).
+
 ## [0.15.3] - 2026-12-14
 
 ### Fixed
@@ -2069,6 +2132,7 @@ and OutRun 2006, each piece the reviewed best version across them
   `upstream-watch.yml`; `scripts/sdk-sync` to vendor and drift-check the
   shell and packaging files; `templates/deny.toml`.
 
+[0.16.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.15.3...v0.16.0
 [0.15.3]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.15.2...v0.15.3
 [0.15.2]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.15.1...v0.15.2
 [0.15.1]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.15.0...v0.15.1

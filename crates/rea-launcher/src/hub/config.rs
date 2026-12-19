@@ -157,6 +157,24 @@ impl HubConfig {
             self.libraries.push(dir.to_path_buf());
         }
     }
+
+    /// Removes `dir` from `libraries` (matching either as stored or after
+    /// `std::path::absolute` when both paths resolve). True when an entry
+    /// was removed.
+    pub fn remove_library(&mut self, dir: &Path) -> bool {
+        let abs = std::path::absolute(dir).ok();
+        let before = self.libraries.len();
+        self.libraries.retain(|entry| {
+            if entry == dir {
+                return false;
+            }
+            match (&abs, std::path::absolute(entry).ok()) {
+                (Some(a), Some(b)) => a != &b,
+                _ => true,
+            }
+        });
+        self.libraries.len() < before
+    }
 }
 
 /// The key of an active `key = value` line, set or blank.
@@ -329,5 +347,20 @@ pub(crate) mod tests {
             typed_path(&dir.display().to_string(), PathKind::Folder, ""),
             Ok(dir.clone())
         );
+    }
+
+    #[test]
+    fn remove_library_matches_stored_and_resolved_paths() {
+        let dir = crate::test_dir("hub-remove-lib");
+        let sub = dir.join("roms");
+        std::fs::create_dir_all(&sub).unwrap();
+        let mut cfg = HubConfig::new(&FIELDS);
+        cfg.add_library(&sub);
+        cfg.add_library(Path::new("/unplugged/roms"));
+        assert!(!cfg.remove_library(Path::new("/nowhere")));
+        assert!(cfg.remove_library(&dir.join(".").join("roms")));
+        assert_eq!(cfg.libraries, [PathBuf::from("/unplugged/roms")]);
+        assert!(cfg.remove_library(Path::new("/unplugged/roms")));
+        assert!(cfg.libraries.is_empty());
     }
 }

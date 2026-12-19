@@ -12,6 +12,7 @@
 
 pub mod console;
 pub mod http;
+pub mod known_folder;
 mod latest;
 pub mod reg;
 pub mod report;

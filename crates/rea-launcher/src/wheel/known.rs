@@ -20,7 +20,7 @@ pub struct KnownWheel {
     pub paddles: Option<(u8, u8)>,
 }
 
-const LOGITECH: u16 = 0x046d;
+pub const LOGITECH: u16 = 0x046d;
 const THRUSTMASTER: u16 = 0x044f;
 const FANATEC: u16 = 0x0eb7;
 const MOZA: u16 = 0x346e;
@@ -191,9 +191,10 @@ pub fn lookup(vid: u16, pid: u16) -> Option<&'static KnownWheel> {
 /// and Linux's `hid-ids.h`: every MOZA base (both lists; `_2` IDs too) and
 /// PXN's own vendor ID (the VD series); Fanatec's Podium DD1 (`0006`) and
 /// DD2 (`0007`) and CSL DD / GT DD Pro (`0020`); Logitech's PRO Racing
-/// Wheel (`c268` PC, `c269` PlayStation, `c272` Xbox); Simucube 1 and 2
-/// (`16d0` is shared by open-hardware makers, so only their products);
-/// Simagic (`0483:0522`) and VRS DirectForce Pro (`0483:a355`) under
+/// Wheel (`c268` PC, `c269` PlayStation, `c272` Xbox) and RS50 (`c276`
+/// "RS50 Base for PC", rea-outrun-2006#7); Simucube 1 and 2 (`16d0` is
+/// shared by open-hardware makers, so only their products); Simagic
+/// (`0483:0522`) and VRS DirectForce Pro (`0483:a355`) under
 /// STMicroelectronics' ID; Asetek and Cammus bases.
 ///
 /// Fanatec `0004` is the ClubSport Wheel Base V2.5, a belt drive, but a
@@ -201,12 +202,12 @@ pub fn lookup(vid: u16, pid: u16) -> Option<&'static KnownWheel> {
 /// saw it): it is counted as direct drive, since starting a belt base at
 /// half strength only makes it lighter, while a direct-drive base at full
 /// strength can oscillate until it cuts out. Not listed, for want of an ID
-/// in either source: Logitech RS50, Thrustmaster T818.
+/// in either source: Thrustmaster T818.
 pub fn direct_drive(vid: u16, pid: u16) -> bool {
     match vid {
         MOZA | PXN => true,
         FANATEC => matches!(pid, 0x0004 | 0x0006 | 0x0007 | 0x0020),
-        LOGITECH => matches!(pid, 0xc268 | 0xc269 | 0xc272),
+        LOGITECH => matches!(pid, 0xc268 | 0xc269 | 0xc272 | 0xc276),
         SIMUCUBE => matches!(pid, 0x0d5a | 0x0d5f | 0x0d60 | 0x0d61),
         STMICRO => matches!(pid, 0x0522 | 0xa355),
         ASETEK => matches!(pid, 0xf300 | 0xf301 | 0xf303 | 0xf306),
@@ -275,6 +276,7 @@ mod tests {
             (0x0eb7, 0x0007, "Podium DD2"),
             (0x046d, 0xc268, "Logitech PRO Racing Wheel, PC"),
             (0x046d, 0xc272, "Logitech PRO Racing Wheel, Xbox"),
+            (0x046d, 0xc276, "Logitech RS50 Base for PC"),
             (0x0483, 0x0522, "Simagic"),
             (0x2433, 0xf301, "Asetek Forte"),
             (0x3416, 0x0302, "Cammus C12"),

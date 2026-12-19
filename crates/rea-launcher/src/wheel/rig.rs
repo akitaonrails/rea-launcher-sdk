@@ -189,7 +189,13 @@ pub fn profile(saved: Option<&Profile>, devices: &[Device], rig: Rig) -> Profile
     let same_model = |id: &DeviceId| (id.vid, id.pid) == (wheel.id.vid, wheel.id.pid);
     let mut profile = match saved {
         Some(p) if same_model(&p.wheel) => p.clone(),
-        _ => Profile::guess(wheel.id.clone(), &wheel.initial, None),
+        _ => {
+            let mut p = Profile::guess(wheel.id.clone(), &wheel.initial, None);
+            let (gas, brake) = wheel_pedals(wheel.id.vid, &wheel.initial);
+            p.gas = gas.map(|a| (Source::Wheel, a));
+            p.brake = brake.map(|a| (Source::Wheel, a));
+            p
+        }
     };
     if let Some(pedals) = rig.pedals.map(|i| &devices[i])
         && profile
@@ -232,13 +238,19 @@ impl RestWatch {
     /// Sees a reading at `now`; `wheel`: the device's axis 0 is steering,
     /// not a pedal. True when it confirms the resting reading.
     pub fn see(&mut self, now: Instant, state: &DeviceState, wheel: bool) -> bool {
+        self.see_for(now, state, wheel.then_some(0))
+    }
+
+    /// Like [`RestWatch::see`], passing the wheel's USB vendor ID (`Some`)
+    /// so vendor-specific `DIJOYSTATE2` pedal slots ([`wheel_pedals`]) are
+    /// watched instead of rim clutch paddles (`None`: separate pedal unit).
+    pub fn see_for(&mut self, now: Instant, state: &DeviceState, wheel_vid: Option<u16>) -> bool {
         if self.rest.is_some() {
             return false;
         }
-        let (gas, brake) = if wheel {
-            super::guess_pedals(state)
-        } else {
-            resting_pedals(state)
+        let (gas, brake) = match wheel_vid {
+            Some(vid) => wheel_pedals(vid, state),
+            None => resting_pedals(state),
         };
         let shown: Vec<_> = [gas, brake]
             .into_iter()
@@ -264,6 +276,31 @@ impl RestWatch {
     pub fn rest(&self) -> Option<&DeviceState> {
         self.rest.as_ref()
     }
+}
+
+fn pedal_at(state: &DeviceState, axis: usize) -> Option<PedalAxis> {
+    let v = *state.axes.get(axis)?;
+    (v.unsigned_abs() > 24_000).then_some(PedalAxis {
+        axis,
+        rest: if v > 0 { 32_767 } else { -32_768 },
+        peak: if v > 0 { -32_768 } else { 32_767 },
+    })
+}
+
+/// The wheel's own accelerator and brake in a `DIJOYSTATE2` reading
+/// (`REAL_AXES`: `lX, lY, lZ, lRx, lRy, lRz, rglSlider`). Logitech wheels
+/// put the accelerator on `lY` (1) and the brake on `lRz` (5); bases with
+/// dual-clutch paddles on the rim (RS50 `046d:c276`, PRO Wheel;
+/// rea-outrun-2006#7) also rest `lRx` (3) and `lRy` (4) high, ahead of
+/// `lRz`.
+fn wheel_pedals(vid: u16, state: &DeviceState) -> (Option<PedalAxis>, Option<PedalAxis>) {
+    if vid == known::LOGITECH
+        && state.axes.len() >= 6
+        && let (Some(gas), Some(brake)) = (pedal_at(state, 1), pedal_at(state, 5))
+    {
+        return (Some(gas), Some(brake));
+    }
+    super::guess_pedals(state)
 }
 
 /// The first two axes of a pedal device resting beyond ±24000, as
@@ -925,5 +962,44 @@ mod tests {
             vec![("{csl}".to_owned(), FfbSettings::default())]
         );
         assert_eq!(fixed.ffb_status(), FfbTest::Playing);
+    }
+
+    #[test]
+    fn logitech_rs50_picks_rz_for_brake_past_resting_rim_paddles() {
+        let resting = DeviceState {
+            axes: vec![0, 32_767, 0, 32_767, 32_767, 32_767, 32_767, 32_767],
+            buttons: vec![false; 92],
+        };
+        let rs50 = Device {
+            id: DeviceId {
+                name: "RS50 Base for PC".into(),
+                vid: 0x046d,
+                pid: 0xc276,
+                guid: "{rs50}".into(),
+            },
+            kind: Kind::Wheel,
+            axes: 8,
+            buttons: 92,
+            ffb: true,
+            initial: resting.clone(),
+            state: resting,
+        };
+        let devices = [rs50];
+        let p = profile(
+            None,
+            &devices,
+            Rig {
+                wheel: 0,
+                pedals: None,
+            },
+        );
+        assert_eq!(p.gas.map(|(_, a)| a.axis), Some(1));
+        assert_eq!(p.brake.map(|(_, a)| a.axis), Some(5));
+        let braking = DeviceState {
+            axes: vec![0, 32_767, 0, 32_767, 32_767, -32_768, 32_767, 32_767],
+            buttons: vec![false; 92],
+        };
+        let c = virtual_controls(&Setup::default(), &p, &braking, None);
+        assert_eq!((c.accel, c.brake), (0.0, 1.0));
     }
 }

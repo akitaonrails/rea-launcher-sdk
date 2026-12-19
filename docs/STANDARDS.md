@@ -690,6 +690,14 @@ an SDK **Migration** item, never be regenerated blindly.
 - **The real game stays outside the repository** and outside ordinary host
   tests. Env-gated tests (`<GAME>_GAME_DIR=... cargo test -- --ignored`)
   may use it.
+- **Shared bugs belong in the SDK, not isolated in one launcher.** Whenever a
+  bug is fixed in one launcher or emulator hub, audit sibling `rea-*`
+  repositories for the same pattern (path resolution, Wine/winebus setup,
+  gamescope wrapping, wheel/pedal/pad handling, PE editing, bundled loader
+  patches). If the root cause applies beyond a single game's engine, put the
+  fix in `rea-launcher-sdk` (plus a `scripts/launcher-check` rule whenever
+  files can reveal the mistake), bump the affected launchers, and apply
+  shared loader patches across every affected sibling repo.
 
 ## Repository shape
 

@@ -46,6 +46,16 @@ every launcher built on it.
   and anything that isn't yours.
 - **Windows code must be run, not only linted**: link the i686 build and run
   `scripts/wine-test`.
+- **Check sibling launchers and put shared fixes in the SDK.** For every bug
+  fix in a launcher or emulator hub, check whether the same bug class affects
+  any sibling `rea-*` launcher or hub (for example, Wine launchers sharing
+  `rea-launcher-win32` / `rea-launcher-dinput` / `rea-play.sh`, or arcade
+  hubs sharing `rea-launcher-native` / `gamescope` / `windowsarcadeloader`
+  patches). When two or more launchers share the logic, fix it in
+  `rea-launcher-sdk` first (with a `scripts/launcher-check` rule when a file
+  can show the mistake), bump the affected launchers, and replicate shared
+  loader patches across every affected sibling rather than leaving an
+  isolated fix in one repository.
 
 ## Where the tools are
 

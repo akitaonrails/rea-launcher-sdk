@@ -294,6 +294,11 @@ expect "a hub shipping every windowsarcadeloader payload (Defender, initial-d#38
 fresh; printf 'components/wal/payloads/wal-loader.exe\ncomponents/wal/systemprofiles/ringedge/*\n' >> "$L/packaging/package.allow"
 run "$L"; printf '%s\n' "$out" | grep -q 'wal-payloads' && bad "named payloads: $out" || ok "payloads and profile trees listed by name pass"
 
+fresh; printf '\npub fn docs() -> std::path::PathBuf { std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap()).join("Documents") }\n' >> "$L/crates/fx-launcher/src/main.rs"
+expect "hardcoded USERPROFILE\\Documents before v0.16.0" warn known-folders
+replace "$L/sdk/VERSION" 'tag=v0.4.0' 'tag=v0.16.0'
+expect "hardcoded USERPROFILE\\Documents on SDK v0.16.0 (srr#14)" error known-folders
+
 # --- in-game DLLs: built to unwind ------------------------------------------------------------------
 dll_dep() { # a launcher that ships the in-game wheel layer
   printf 'rea-launcher-dinput = { git = "https://github.com/akitaonrails/rea-launcher-sdk", tag = "v0.4.0", default-features = false }\n' >> "$L/Cargo.toml"

@@ -12,6 +12,7 @@
 //! write to the player's dumps, then `taskset` when the game must stay on
 //! some CPUs (Sega's F355, [`crate::cpus`]), then the game.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -246,6 +247,21 @@ pub const NO_WSI: [(&str, &str); 2] = [
     ("DISABLE_GAMESCOPE_WSI", "1"),
 ];
 
+/// Whether this process is already inside a gamescope session (such as
+/// SteamOS / Steam Deck Gaming Mode, which sets
+/// `GAMESCOPE_WAYLAND_DISPLAY`). Starting a nested gamescope inside an
+/// outer session with `ENABLE_GAMESCOPE_WSI=1` triggers a Vulkan WSI
+/// popup (`CreateSwapchainKHR: Creating swapchain for non-Gamescope
+/// swapchain`; rea-teknoparrot-initial-d-series#46).
+pub fn in_gamescope() -> bool {
+    in_gamescope_from(std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").as_deref())
+}
+
+/// Pure form of [`in_gamescope`] over `GAMESCOPE_WAYLAND_DISPLAY`.
+pub fn in_gamescope_from(gamescope_wayland_display: Option<&OsStr>) -> bool {
+    gamescope_wayland_display.is_some_and(|v| !v.is_empty())
+}
+
 /// The Linux command line around a game.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandLine {
@@ -271,15 +287,28 @@ impl CommandLine {
     /// program args`; the game never gets gamescope's WSI layer
     /// ([`NO_WSI`]).
     pub fn argv(&self, program: &Path, args: &[String]) -> Vec<String> {
+        self.argv_for(true, program, args)
+    }
+
+    /// Like [`CommandLine::argv`], omitting the outer `gamescope` wrapper
+    /// (and its private `HOME`) when `use_gamescope` is `false` (for an
+    /// interactive run already inside an outer gamescope session, see
+    /// [`in_gamescope`]) while keeping [`NO_WSI`], bubblewrap read-only
+    /// library binds and `taskset`.
+    pub fn argv_for(&self, use_gamescope: bool, program: &Path, args: &[String]) -> Vec<String> {
         let mut v = Vec::new();
-        if let Some((home, _)) = &self.homes {
-            v.extend(["env".into(), format!("HOME={}", home.display())]);
-        }
-        v.push("gamescope".into());
-        v.extend(self.gamescope.iter().cloned());
-        v.extend(["--".into(), "env".into()]);
-        if let Some((_, player)) = &self.homes {
-            v.push(format!("HOME={player}"));
+        if use_gamescope {
+            if let Some((home, _)) = &self.homes {
+                v.extend(["env".into(), format!("HOME={}", home.display())]);
+            }
+            v.push("gamescope".into());
+            v.extend(self.gamescope.iter().cloned());
+            v.extend(["--".into(), "env".into()]);
+            if let Some((_, player)) = &self.homes {
+                v.push(format!("HOME={player}"));
+            }
+        } else {
+            v.push("env".into());
         }
         v.extend(NO_WSI.iter().map(|(k, val)| format!("{k}={val}")));
         if let Some(folders) = &self.read_only {
@@ -492,6 +521,29 @@ mod tests {
                 "DISABLE_GAMESCOPE_WSI=1",
                 "game"
             ]
+        );
+    }
+
+    #[test]
+    fn an_outer_gamescope_session_skips_nested_gamescope_and_keeps_guards() {
+        assert!(!in_gamescope_from(None));
+        assert!(!in_gamescope_from(Some(OsStr::new(""))));
+        assert!(in_gamescope_from(Some(OsStr::new("gamescope-0"))));
+        let line = CommandLine {
+            gamescope: picture().args(false),
+            homes: Some(("/d/rt/gamescope-home".into(), "/home/p".into())),
+            read_only: Some(vec!["/lib".into()]),
+            writable: vec!["/lib/rw".into()],
+            cpus: Some("0,1".into()),
+        };
+        let s = line
+            .argv_for(false, Path::new("/c/wal/arcade-launcher"), &["run".into()])
+            .join(" ");
+        assert_eq!(
+            s,
+            "env ENABLE_GAMESCOPE_WSI=0 DISABLE_GAMESCOPE_WSI=1 \
+             bwrap --dev-bind / / --ro-bind-try /lib /lib --bind /lib/rw /lib/rw \
+             taskset -c 0,1 /c/wal/arcade-launcher run"
         );
     }
 

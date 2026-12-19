@@ -108,12 +108,25 @@ pub const ENABLE_SDL: &str = "Enable SDL";
 /// 0: SDL pads keep their own layout instead of Wine's mapping.
 pub const MAP_CONTROLLERS: &str = "Map Controllers";
 
-/// OR's baseline: only SDL's view of each pad reaches the game.
+/// Only SDL's raw DirectInput view of each pad reaches the game;
+/// `Map Controllers = 0` keeps Wine from creating `winexinput.sys`
+/// XInput gamepads for those SDL devices.
 pub const SDL_ONLY: [(&str, u32); 4] = [
     (DISABLE_HIDRAW, 1),
     (DISABLE_INPUT, 1),
     (ENABLE_SDL, 1),
     (MAP_CONTROLLERS, 0),
+];
+
+/// SDL is the single host backend (no duplicate hidraw/evdev devices),
+/// and `Map Controllers = 1` maps standard gamepads through
+/// `winexinput.sys` so XInput games and wrappers (OutRun2006Tweaks,
+/// Xidi, Steam Input / Steam Deck pads; rea-outrun-2006#11) see them.
+pub const SDL_MAPPED: [(&str, u32); 4] = [
+    (DISABLE_HIDRAW, 1),
+    (DISABLE_INPUT, 1),
+    (ENABLE_SDL, 1),
+    (MAP_CONTROLLERS, 1),
 ];
 
 #[cfg(test)]
@@ -198,5 +211,8 @@ mod tests {
                 "Map Controllers"
             ]
         );
+        assert_eq!(SDL_MAPPED.map(|(n, _)| n), SDL_ONLY.map(|(n, _)| n));
+        assert_eq!(SDL_ONLY[3], ("Map Controllers", 0));
+        assert_eq!(SDL_MAPPED[3], ("Map Controllers", 1));
     }
 }
