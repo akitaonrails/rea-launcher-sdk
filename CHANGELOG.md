@@ -22,8 +22,10 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   replaced by `packaging/sdl3.pins` (`build-launcher.sh libusb`). Who:
   Initial D, Sega, Wangan, Nintendo and Rad Mobile launchers. Do:
   1. Replace `libsdl2-dev` in Linux CI and AppImage build steps with
-     `cmake pkg-config libudev-dev libusb-1.0-0-dev`, and drop
-     `libSDL2-2.0.so.0`, `SDL2-copyright.txt` and `build-launcher.sh sdl2`.
+     `cmake pkg-config libudev-dev libusb-1.0-0-dev` (plus
+     `g++-mingw-w64-x86-64 cmake` on Ubuntu runners cross-compiling
+     `x86_64-pc-windows-gnu`), and drop `libSDL2-2.0.so.0`,
+     `SDL2-copyright.txt` and `build-launcher.sh sdl2`.
   2. In Windows packaging (`build-launcher.sh windows`), ship
      `dist/sdl3/libusb-1.0.dll` beside the executable and
      `dist/sdl3/libusb-COPYING.txt` under `licenses/`, update the package

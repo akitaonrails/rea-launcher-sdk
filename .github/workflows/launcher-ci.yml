@@ -450,8 +450,8 @@ jobs:
         shell: sh
         run: |
           case $RUST_TARGET in
-            i686-pc-windows-gnu) mingw=gcc-mingw-w64-i686 ;;
-            x86_64-pc-windows-gnu) mingw=gcc-mingw-w64-x86-64 ;;
+            i686-pc-windows-gnu) mingw="gcc-mingw-w64-i686" ;;
+            x86_64-pc-windows-gnu) mingw="gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 cmake" ;;
             *) echo "::error::wine-tests needs rust-target i686-pc-windows-gnu or x86_64-pc-windows-gnu"; exit 1 ;;
           esac
           sudo dpkg --add-architecture i386
@@ -473,7 +473,8 @@ jobs:
           # man-db's trigger can stall apt on GitHub's runners for many minutes.
           sudo rm -f /var/lib/man-db/auto-update
           apt_get update
-          apt_get install -y --no-install-recommends "$mingw" lld wine wine32:i386 wine64
+          # shellcheck disable=SC2086 # mingw holds space-separated package names
+          apt_get install -y --no-install-recommends $mingw lld wine wine32:i386 wine64
 
       - name: Windows-target tests under Wine (headless)
         if: inputs.wine-tests

@@ -48,7 +48,7 @@ jobs:
           apt_get update
           # cmake + libudev-dev + libusb-1.0-0-dev: rea-launcher-native's `sdl`
           # feature builds SDL 3.4.22 from source with dynamic libusb support.
-          apt_get install -y --no-install-recommends gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 lld cmake pkg-config libudev-dev libusb-1.0-0-dev
+          apt_get install -y --no-install-recommends gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 lld cmake pkg-config libudev-dev libusb-1.0-0-dev
       - name: Install Rust (with the Windows targets)
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
@@ -159,7 +159,7 @@ jobs:
           # man-db's trigger can stall apt on GitHub's runners for many minutes.
           sudo rm -f /var/lib/man-db/auto-update
           apt_get update
-          apt_get install -y --no-install-recommends gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 lld cmake pkg-config wine wine32:i386 wine64
+          apt_get install -y --no-install-recommends gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 lld cmake pkg-config wine wine32:i386 wine64
       - name: Install Rust (with the Windows targets)
         run: |
           rustup toolchain install stable --profile minimal

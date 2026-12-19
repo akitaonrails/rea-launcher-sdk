@@ -166,8 +166,10 @@ Pro Controller, `057e:2069`) initialise over USB
 `Haptic::instance()` and `policy::Retry` now use `u32` (`SDL_JoystickID`).
 Native launchers drop `libsdl2-dev`, `libSDL2-2.0.so.0`, `SDL2.dll` and
 `build-launcher.sh sdl2`, install `cmake pkg-config libudev-dev
-libusb-1.0-0-dev` on Linux runners, and ship `dist/sdl3/libusb-1.0.dll` +
-`dist/sdl3/libusb-COPYING.txt` (built by `build-launcher.sh windows`) in
+libusb-1.0-0-dev` on Linux runners (plus `g++-mingw-w64-x86-64 cmake` on
+Ubuntu runners cross-compiling `x86_64-pc-windows-gnu`), and ship
+`dist/sdl3/libusb-1.0.dll` + `dist/sdl3/libusb-COPYING.txt` (built by
+`build-launcher.sh windows`) in
 Windows packages (`THIRD_PARTY.md` credits SDL 3.4.22 under Zlib and
 `libusb 1.0.30` under LGPL-2.1-or-later). `feeder` also gains focus-gated
 keyboard driving (`InputService::set_key_map`, `rea_launcher::wheel::KeyMap`)
