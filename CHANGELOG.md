@@ -9,6 +9,30 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-19
+
+### Fixed
+
+- `rea-launcher-dinput` (`IDirectInputDevice8A::SetCooperativeLevel`):
+  requesting `DISCL_EXCLUSIVE` or `DISCL_FOREGROUND` with a null or invalid
+  `HWND` now returns `E_HANDLE` (`0x80070006`) instead of `DI_OK`, and a later
+  `DISCL_NONEXCLUSIVE | DISCL_BACKGROUND` call with a null window no longer
+  clears an already-registered game window on the shared rig. Games that probe
+  DirectInput in static initializers before creating their window (such as
+  *SEGA Rally Revo*) now release the early probe and re-open the wheel with
+  their real `HWND` in exclusive force-feedback mode instead of staying stuck
+  in shared mode with the wheel's desktop centring spring active
+  (rea-sega-rally-revo#11).
+- `rea-launcher-dinput` (`Effect::for_wheel`, `IDirectInputEffect::SetParameters`):
+  effects created with `dwDuration = 0` are now created on the physical wheel
+  with `INFINITE` (`0xFFFF_FFFF`) duration (while `GetParameters` still
+  answers `0` to the game and `keep_alive` treats them as continuous), and
+  `DIEP_DIRECTION` / `DIEP_AXES` updates omit `DIEP_ENVELOPE` unless the
+  effect carries or just cleared an envelope. Drivers such as Logitech G HUB
+  no longer expire zero-duration `ConstantForce` and `Sine` effects started
+  once with `Start(INFINITE, 0)` and updated every frame in place
+  (rea-sega-rally-revo#11).
+
 ## [0.17.0] - 2026-12-19
 
 ### Migration
@@ -2204,6 +2228,8 @@ and OutRun 2006, each piece the reviewed best version across them
   `upstream-watch.yml`; `scripts/sdk-sync` to vendor and drift-check the
   shell and packaging files; `templates/deny.toml`.
 
+[0.17.1]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.17.0...v0.17.1
+[0.17.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.15.3...v0.16.0
 [0.15.3]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.15.2...v0.15.3
 [0.15.2]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.15.1...v0.15.2

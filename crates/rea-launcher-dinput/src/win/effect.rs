@@ -388,8 +388,10 @@ pub(super) unsafe fn write(
 }
 
 /// The parameter flags a game's change means for the real effect: its
-/// direction and axes become the force's sign and size.
-fn real_flags(flags: u32) -> u32 {
+/// direction and axes become the force's sign and size, and an envelope's
+/// levels scale with that share when an envelope is present (or was just
+/// cleared).
+fn real_flags(flags: u32, envelope: bool) -> u32 {
     const PASSED: u32 = DIEP_DURATION
         | DIEP_SAMPLEPERIOD
         | DIEP_GAIN
@@ -400,7 +402,7 @@ fn real_flags(flags: u32) -> u32 {
         | DIEP_NORESTART
         | DIEP_NODOWNLOAD;
     let moved = if flags & (DIEP_AXES | DIEP_DIRECTION) != 0 {
-        DIEP_TYPESPECIFICPARAMS | DIEP_ENVELOPE
+        DIEP_TYPESPECIFICPARAMS | if envelope { DIEP_ENVELOPE } else { 0 }
     } else {
         0
     };
@@ -530,7 +532,9 @@ impl Effects {
             return hr::NOTFOUND;
         };
         let slot = &mut self.slots[i];
+        let had_envelope = slot.game.envelope.is_some();
         slot.game = game;
+        let has_envelope = slot.game.envelope.is_some();
         if flags & DIEP_START != 0 {
             slot.playing = Some(1);
         }
@@ -540,7 +544,7 @@ impl Effects {
             return hr::OK;
         };
         let made = slot.game.for_wheel(ffb);
-        let mut flags = real_flags(flags);
+        let mut flags = real_flags(flags, had_envelope || has_envelope);
         if self.no_restart_refused {
             flags &= !DIEP_NORESTART;
         }
@@ -683,7 +687,8 @@ impl Effects {
     /// (firmwares drop idle effects): started again. Wanszai's revive.
     pub fn keep_alive(&mut self) {
         for slot in &mut self.slots {
-            let forever = slot.game.duration == INFINITE || slot.playing == Some(INFINITE);
+            let forever =
+                matches!(slot.game.duration, 0 | INFINITE) || slot.playing == Some(INFINITE);
             if let (Some(iterations), Some(real), true) = (slot.playing, &slot.real, forever)
                 && real.status().is_some_and(|s| s & DIEGES_PLAYING == 0)
             {
@@ -889,4 +894,25 @@ unsafe extern "system" fn unload(this: This) -> HRESULT {
 
 unsafe extern "system" fn escape(_: This, _: *mut DIEFFESCAPE) -> HRESULT {
     hr::UNSUPPORTED
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direction_change_only_passes_envelope_when_present() {
+        assert_eq!(
+            real_flags(DIEP_TYPESPECIFICPARAMS | DIEP_DIRECTION, false),
+            DIEP_TYPESPECIFICPARAMS
+        );
+        assert_eq!(
+            real_flags(DIEP_TYPESPECIFICPARAMS | DIEP_DIRECTION, true),
+            DIEP_TYPESPECIFICPARAMS | DIEP_ENVELOPE
+        );
+        assert_eq!(
+            real_flags(DIEP_DIRECTION | DIEP_ENVELOPE, false),
+            DIEP_TYPESPECIFICPARAMS | DIEP_ENVELOPE
+        );
+    }
 }

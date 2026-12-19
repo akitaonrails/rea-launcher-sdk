@@ -40,6 +40,7 @@ mod hr {
     pub const UNSUPPORTED: i32 = 0x8000_4001_u32 as i32;
     pub const INVALIDPARAM: i32 = 0x8007_0057_u32 as i32;
     pub const NOTFOUND: i32 = 0x8007_0002_u32 as i32;
+    pub const HANDLE: i32 = 0x8007_0006_u32 as i32;
     pub const NOTACQUIRED: i32 = 0x8007_000C_u32 as i32;
     pub const INPUTLOST: i32 = 0x8007_001E_u32 as i32;
     pub const ACQUIRED: i32 = 0x8007_00AA_u32 as i32;

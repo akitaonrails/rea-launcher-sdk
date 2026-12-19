@@ -160,7 +160,14 @@ update (an old MOMO report) it is sent again without it, and from then
 on without asking. An effect started before it was complete, or after
 `DISFFC_RESET`, is made and plays once it can. `DIPROP_FFGAIN` and
 `DIPROP_AUTOCENTER` answer (CMR04 makes no effects when the gain can't
-be read). `SendForceFeedbackCommand` is passed on.
+be read). `SendForceFeedbackCommand` is passed on. `SetCooperativeLevel`
+requires a valid `HWND` whenever `DISCL_EXCLUSIVE` or `DISCL_FOREGROUND`
+is set and returns `E_HANDLE` for a null or invalid window handle, so
+games that probe DirectInput before creating their window retry once the
+window exists. Effects created with `dwDuration = 0` are sent to the
+wheel with `INFINITE` duration while `GetParameters` still reports `0`
+to the game, and `DIEP_DIRECTION` updates omit `DIEP_ENVELOPE` unless
+the effect carries or just cleared an envelope.
 
 **Kept alive:** when the wheel is acquired again (the game's own
 re-acquire, or after it was lost) its autocentre and gain are set again

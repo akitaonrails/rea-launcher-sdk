@@ -959,3 +959,53 @@ fn the_layer_works_loaded_late_as_an_asi_plugin() {
     assert_eq!(r.first_device(), "rea wheel");
     assert_eq!(r.value("state"), Some("0x0:255,127,0,0 buttons=0x0 pov=-1"));
 }
+
+#[test]
+fn a_null_window_exclusive_probe_fails_so_the_real_window_gets_ffb() {
+    let ini = "mode = auto\nfake = wheel\nffb_strength = 100\n";
+    let r = run(
+        "srr",
+        Some(ini),
+        false,
+        &[],
+        &["null-window", "null-bg", "srr-effects", "events"],
+    );
+    assert_eq!(
+        r.value("coop_null_excl"),
+        Some("0x80070006"),
+        "{:?}",
+        r.lines
+    );
+    assert_eq!(r.value("coop_null_fg"), Some("0x80070006"), "{:?}", r.lines);
+    assert_eq!(
+        r.value("coop_bad_hwnd"),
+        Some("0x80070006"),
+        "{:?}",
+        r.lines
+    );
+    assert_eq!(r.value("coop_null_bg"), Some("0x0"), "{:?}", r.lines);
+    assert_eq!(r.value("srr_cf_duration"), Some("0"), "{:?}", r.lines);
+    assert_eq!(r.value("srr_cf"), Some("0x0,0x0"), "{:?}", r.lines);
+    assert_eq!(r.value("srr_sine"), Some("0x0,0x0"), "{:?}", r.lines);
+    assert_eq!(r.value("srr_set"), Some("0x0,0x0"), "{:?}", r.lines);
+    let fake = r.fake();
+    assert!(
+        !fake.contains(&"0: cooperate shared"),
+        "null exclusive probe must not acquire shared: {fake:#?}"
+    );
+    for line in [
+        "0: cooperate exclusive",
+        "0: autocenter 0",
+        "0: create constant magnitude=0 duration=-1 gain=10000 direction=[1]",
+        "0: create sine magnitude=0 offset=0 phase=0 period=100000 duration=-1 gain=10000 direction=[1]",
+        "0: start 4294967295 constant",
+        "0: start 4294967295 sine",
+        "0: set 0x100 constant magnitude=-5000",
+        "0: set 0x100 sine magnitude=4000",
+    ] {
+        assert!(
+            fake.iter().any(|l| l.starts_with(line)),
+            "{line}: {fake:#?}"
+        );
+    }
+}

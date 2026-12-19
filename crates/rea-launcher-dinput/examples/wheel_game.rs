@@ -53,10 +53,10 @@ mod game {
         DIEB_NOTRIGGER, DIEDFL_ATTACHEDONLY, DIEDFL_FORCEFEEDBACK, DIEFF_CARTESIAN,
         DIEFF_OBJECTOFFSETS, DIEFFECT, DIENUM_CONTINUE, DIEP_AXES, DIEP_DIRECTION, DIEP_DURATION,
         DIEP_NORESTART, DIEP_TYPESPECIFICPARAMS, DIJOYSTATE2, DIOBJECTDATAFORMAT, DIPERIODIC,
-        DIPH_BYID, DIPH_DEVICE, DIPROPDWORD, DIPROPHEADER, DIPROPRANGE, DISCL_EXCLUSIVE,
-        DISCL_FOREGROUND, DirectInput8Create, GUID_Button, GUID_ConstantForce, GUID_Damper,
-        GUID_POV, GUID_RxAxis, GUID_RyAxis, GUID_RzAxis, GUID_Sine, GUID_Slider, GUID_Spring,
-        GUID_Square, GUID_XAxis, GUID_YAxis, GUID_ZAxis,
+        DIPH_BYID, DIPH_DEVICE, DIPROPDWORD, DIPROPHEADER, DIPROPRANGE, DISCL_BACKGROUND,
+        DISCL_EXCLUSIVE, DISCL_FOREGROUND, DISCL_NONEXCLUSIVE, DirectInput8Create, GUID_Button,
+        GUID_ConstantForce, GUID_Damper, GUID_POV, GUID_RxAxis, GUID_RyAxis, GUID_RzAxis,
+        GUID_Sine, GUID_Slider, GUID_Spring, GUID_Square, GUID_XAxis, GUID_YAxis, GUID_ZAxis,
     };
     use windows_sys::Win32::Foundation::{HMODULE, HWND};
     use windows_sys::Win32::System::LibraryLoader::{
@@ -485,12 +485,21 @@ mod game {
     unsafe fn drive(di: This, wheel: &DIDEVICEINSTANCEA, window: HWND, steps: &[String]) {
         // SAFETY: the caller's contract; devices and effects made here.
         unsafe {
+            let mut steps = steps;
+            if steps.first().map(String::as_str) == Some("null-window") {
+                probe_null_window(di, wheel);
+                steps = &steps[1..];
+            }
             let Some(device) = open_device(di, wheel, window) else {
                 return;
             };
             let set_property = method::<SetProperty>(device, 6);
             let mut effects = Vec::new();
             for step in steps {
+                if step == "null-bg" {
+                    probe_null_background(di, wheel);
+                    continue;
+                }
                 if step == "second" || step == "second-drop" {
                     if let Some(other) = open_device(di, wheel, window) {
                         run_step(other, "read", set_property, &mut effects);
@@ -628,6 +637,7 @@ mod game {
                     println!("data={code:#x}:{}", events.join(","));
                 }
                 "effects" => make_effects(device, set_property, effects),
+                "srr-effects" => make_srr_effects(device, set_property, effects),
                 "update" => update(effects, number(1) as i32),
                 "incomplete" => incomplete(device, effects),
                 "reset" => {
@@ -869,5 +879,187 @@ mod game {
             println!("incomplete={made:#x},{started:#x},{set:#x}");
         }
         effects.push(effect);
+    }
+
+    /// Sega Rally Revo's static-initializer probe before `WinMain` creates
+    /// the game window: `SetCooperativeLevel(NULL, DISCL_EXCLUSIVE |
+    /// DISCL_BACKGROUND)` must fail with `E_HANDLE` (`0x80070006`) so the
+    /// game releases that probe device and re-opens the wheel once its
+    /// window exists.
+    ///
+    /// # Safety
+    /// `di` is a live IDirectInput8A.
+    unsafe fn probe_null_window(di: This, wheel: &DIDEVICEINSTANCEA) {
+        type CreateDevice =
+            unsafe extern "system" fn(This, *const GUID, *mut This, This) -> HRESULT;
+        type Cooperate = unsafe extern "system" fn(This, HWND, u32) -> HRESULT;
+        let mut probe: This = null_mut();
+        // SAFETY: the caller's contract; device released before returning.
+        unsafe {
+            if method::<CreateDevice>(di, 3)(di, &wheel.guidInstance, &mut probe, null_mut()) < 0 {
+                return;
+            }
+            let cooperate = method::<Cooperate>(probe, 13);
+            let excl = cooperate(probe, null_mut(), DISCL_EXCLUSIVE | DISCL_BACKGROUND);
+            let fg = cooperate(probe, null_mut(), DISCL_NONEXCLUSIVE | DISCL_FOREGROUND);
+            let bad = cooperate(
+                probe,
+                0xdead_beefusize as HWND,
+                DISCL_NONEXCLUSIVE | DISCL_BACKGROUND,
+            );
+            println!("coop_null_excl={excl:#x}");
+            println!("coop_null_fg={fg:#x}");
+            println!("coop_bad_hwnd={bad:#x}");
+            release(probe);
+        }
+    }
+
+    /// A secondary view asking for `DISCL_NONEXCLUSIVE | DISCL_BACKGROUND`
+    /// with a null window after the primary view already holds an exclusive
+    /// window.
+    ///
+    /// # Safety
+    /// `di` is a live IDirectInput8A.
+    unsafe fn probe_null_background(di: This, wheel: &DIDEVICEINSTANCEA) {
+        type CreateDevice =
+            unsafe extern "system" fn(This, *const GUID, *mut This, This) -> HRESULT;
+        type Cooperate = unsafe extern "system" fn(This, HWND, u32) -> HRESULT;
+        let mut probe: This = null_mut();
+        // SAFETY: the caller's contract; device released before returning.
+        unsafe {
+            if method::<CreateDevice>(di, 3)(di, &wheel.guidInstance, &mut probe, null_mut()) < 0 {
+                return;
+            }
+            let bg = method::<Cooperate>(probe, 13)(
+                probe,
+                null_mut(),
+                DISCL_NONEXCLUSIVE | DISCL_BACKGROUND,
+            );
+            println!("coop_null_bg={bg:#x}");
+            release(probe);
+        }
+    }
+
+    /// Sega Rally Revo's effect sequence: `dwDuration = 0`, `lpEnvelope =
+    /// NULL`, `Download()`, `Start(INFINITE, 0)`, then per-frame updates
+    /// with `DIEP_TYPESPECIFICPARAMS | DIEP_DIRECTION` (`0x140`).
+    ///
+    /// # Safety
+    /// As [`run_step`].
+    unsafe fn make_srr_effects(
+        device: This,
+        set_property: unsafe extern "system" fn(This, usize, *const DIPROPHEADER) -> HRESULT,
+        effects: &mut Vec<This>,
+    ) {
+        type Download = unsafe extern "system" fn(This) -> HRESULT;
+        type GetParameters = unsafe extern "system" fn(This, *mut DIEFFECT, u32) -> HRESULT;
+        let mut constant = DICONSTANTFORCE { lMagnitude: 0 };
+        let mut sine = DIPERIODIC {
+            dwMagnitude: 0,
+            lOffset: 0,
+            dwPhase: 0,
+            dwPeriod: 100_000,
+        };
+        let mut axes = [0u32];
+        let mut direction = [1i32];
+        let make_dieffect =
+            |axes_ptr: *mut u32, dir_ptr: *mut i32, data: *mut c_void, size: usize| DIEFFECT {
+                dwSize: size_of::<DIEFFECT>() as u32,
+                dwFlags: DIEFF_CARTESIAN | DIEFF_OBJECTOFFSETS,
+                dwDuration: 0,
+                dwSamplePeriod: 0,
+                dwGain: 10_000,
+                dwTriggerButton: DIEB_NOTRIGGER,
+                dwTriggerRepeatInterval: 0,
+                cAxes: 1,
+                rgdwAxes: axes_ptr,
+                rglDirection: dir_ptr,
+                lpEnvelope: null_mut(),
+                cbTypeSpecificParams: size as u32,
+                lpvTypeSpecificParams: data,
+                dwStartDelay: 0,
+            };
+        // SAFETY: the caller's contract; every structure lives across the calls.
+        unsafe {
+            let off = DIPROPDWORD {
+                diph: dword_header(),
+                dwData: 0,
+            };
+            println!("autocenter={:#x}", set_property(device, 9, &off.diph));
+
+            let mut cf_effect: This = null_mut();
+            let cf_params = make_dieffect(
+                axes.as_mut_ptr(),
+                direction.as_mut_ptr(),
+                (&raw mut constant).cast(),
+                size_of::<DICONSTANTFORCE>(),
+            );
+            let cf_code = method::<CreateEffect>(device, 18)(
+                device,
+                &GUID_ConstantForce,
+                &cf_params,
+                &mut cf_effect,
+                null_mut(),
+            );
+            let mut queried = DIEFFECT {
+                dwSize: size_of::<DIEFFECT>() as u32,
+                ..std::mem::zeroed()
+            };
+            method::<GetParameters>(cf_effect, 5)(cf_effect, &mut queried, DIEP_DURATION);
+            println!("srr_cf_duration={}", queried.dwDuration);
+            method::<Download>(cf_effect, 10)(cf_effect);
+            let cf_start = method::<Start>(cf_effect, 7)(cf_effect, u32::MAX, 0);
+            println!("srr_cf={cf_code:#x},{cf_start:#x}");
+
+            let mut sine_effect: This = null_mut();
+            let sine_params = make_dieffect(
+                axes.as_mut_ptr(),
+                direction.as_mut_ptr(),
+                (&raw mut sine).cast(),
+                size_of::<DIPERIODIC>(),
+            );
+            let sine_code = method::<CreateEffect>(device, 18)(
+                device,
+                &GUID_Sine,
+                &sine_params,
+                &mut sine_effect,
+                null_mut(),
+            );
+            method::<Download>(sine_effect, 10)(sine_effect);
+            let sine_start = method::<Start>(sine_effect, 7)(sine_effect, u32::MAX, 0);
+            println!("srr_sine={sine_code:#x},{sine_start:#x}");
+
+            direction = [-1];
+            constant.lMagnitude = 5_000;
+            let cf_upd = make_dieffect(
+                axes.as_mut_ptr(),
+                direction.as_mut_ptr(),
+                (&raw mut constant).cast(),
+                size_of::<DICONSTANTFORCE>(),
+            );
+            let cf_set = method::<SetParameters>(cf_effect, 6)(
+                cf_effect,
+                &cf_upd,
+                DIEP_TYPESPECIFICPARAMS | DIEP_DIRECTION,
+            );
+
+            direction = [1];
+            sine.dwMagnitude = 4_000;
+            let sine_upd = make_dieffect(
+                axes.as_mut_ptr(),
+                direction.as_mut_ptr(),
+                (&raw mut sine).cast(),
+                size_of::<DIPERIODIC>(),
+            );
+            let sine_set = method::<SetParameters>(sine_effect, 6)(
+                sine_effect,
+                &sine_upd,
+                DIEP_TYPESPECIFICPARAMS | DIEP_DIRECTION,
+            );
+            println!("srr_set={cf_set:#x},{sine_set:#x}");
+
+            effects.push(cf_effect);
+            effects.push(sine_effect);
+        }
     }
 }

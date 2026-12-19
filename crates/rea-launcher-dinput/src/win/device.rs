@@ -28,7 +28,7 @@ use windows_sys::Win32::Devices::HumanInterfaceDevice::{
 use windows_sys::Win32::Foundation::{HANDLE, HINSTANCE, HWND};
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::SetEvent;
-use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, IsWindow};
 use windows_sys::core::{GUID, HRESULT};
 
 use super::com::{DeviceVtbl, IID_DEVICE8A, IID_UNKNOWN, Object, This, UnknownVtbl, query};
@@ -840,9 +840,17 @@ unsafe extern "system" fn set_cooperative_level(this: This, window: HWND, flags:
     if !one_of(DISCL_EXCLUSIVE, DISCL_NONEXCLUSIVE) || !one_of(DISCL_FOREGROUND, DISCL_BACKGROUND) {
         return hr::INVALIDPARAM;
     }
-    // SAFETY: a call on our object; a window query on the game's handle.
+    let needs_window = flags & (DISCL_EXCLUSIVE | DISCL_FOREGROUND) != 0;
+    // SAFETY: a call on our object; window queries on the game's handle.
     unsafe {
         with(this, hr::GENERIC, |view| {
+            if (window.is_null() && needs_window) || (!window.is_null() && IsWindow(window) == 0) {
+                log!(
+                    "SetCooperativeLevel {flags:#x}: invalid window ({:#x})",
+                    window as usize
+                );
+                return hr::HANDLE;
+            }
             if view.acquired {
                 return hr::ACQUIRED;
             }

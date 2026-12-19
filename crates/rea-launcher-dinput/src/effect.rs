@@ -232,7 +232,10 @@ impl Effect {
 
     /// The effect for the wheel: one axis, positive direction, its force
     /// the X share × strength, flipped on invert. Conditions keep their
-    /// X centre and are scaled in their coefficients and saturations.
+    /// X centre and are scaled in their coefficients and saturations. A
+    /// zero duration becomes `INFINITE` on the wheel (some games leave
+    /// `dwDuration` zeroed when they start an effect with `INFINITE`
+    /// iterations and update it in place).
     pub fn for_wheel(&self, ffb: &FfbSettings) -> Effect {
         let strength = f32::from(ffb.strength.min(100)) / 100.0;
         let share = self.x_share();
@@ -268,6 +271,11 @@ impl Effect {
             Params::None => Params::None,
         };
         Effect {
+            duration: if self.duration == 0 {
+                u32::MAX
+            } else {
+                self.duration
+            },
             axes: vec![Some(Axis::X)],
             coordinates: Coordinates::Cartesian,
             direction: vec![1],
@@ -597,5 +605,26 @@ mod tests {
             wheel.describe(),
             "ramp start=5000 end=-2000 duration=-1 gain=10000 direction=[1] attack=5000/5 fade=1000/7"
         );
+    }
+
+    #[test]
+    fn zero_duration_becomes_infinite_on_the_wheel() {
+        let zero = Effect {
+            duration: 0,
+            ..on(
+                &[Axis::X],
+                &[1],
+                Params::Constant { magnitude: 5_000 },
+                Kind::ConstantForce,
+            )
+        };
+        assert_eq!(zero.duration, 0);
+        assert_eq!(zero.for_wheel(&settings(100, false)).duration, u32::MAX);
+
+        let finite = Effect {
+            duration: 250_000,
+            ..zero
+        };
+        assert_eq!(finite.for_wheel(&settings(100, false)).duration, 250_000);
     }
 }

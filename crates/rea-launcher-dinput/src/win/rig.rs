@@ -284,9 +284,14 @@ impl Rig {
     }
 
     /// The game's window: the real devices cooperate on it. Another
-    /// virtual device on the same window changes nothing; a new window
-    /// while the devices are held takes them again on it.
+    /// virtual device on the same window (or a non-exclusive background
+    /// view without a window once a window is already known) changes
+    /// nothing; a new window while the devices are held takes them again
+    /// on it.
     pub fn set_window(&mut self, window: HWND) {
+        if window.is_null() && self.window != 0 {
+            return;
+        }
         if self.cooperated && self.window == window as usize {
             return;
         }
