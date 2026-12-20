@@ -296,6 +296,27 @@ impl CommandLine {
     /// [`in_gamescope`]) while keeping [`NO_WSI`], bubblewrap read-only
     /// library binds and `taskset`.
     pub fn argv_for(&self, use_gamescope: bool, program: &Path, args: &[String]) -> Vec<String> {
+        self.argv_with_env(use_gamescope, &[], program, args)
+    }
+
+    /// Like [`CommandLine::argv_for`], passing `game_env` inside `bwrap`
+    /// (`--setenv KEY VALUE`) when bubblewrap runs, or in the inner `env`
+    /// command after `gamescope --` when bubblewrap is absent.
+    ///
+    /// On distributions where `/usr/bin/gamescope` carries `cap_sys_nice=eip`
+    /// (CachyOS, Arch, SteamOS, Fedora) or `/usr/bin/bwrap` is setuid, the
+    /// Linux kernel sets `AT_SECURE=1` and `ld.so` strips `LD_LIBRARY_PATH`
+    /// from the outer process environment before the game starts
+    /// (`rea-teknoparrot-initial-d-series#49`). Setting `game_env` here keeps
+    /// 32-bit game search paths out of 64-bit `gamescope` and `bwrap` and
+    /// delivers them intact to `program`.
+    pub fn argv_with_env(
+        &self,
+        use_gamescope: bool,
+        game_env: &[(String, String)],
+        program: &Path,
+        args: &[String],
+    ) -> Vec<String> {
         let mut v = Vec::new();
         if use_gamescope {
             if let Some((home, _)) = &self.homes {
@@ -324,6 +345,13 @@ impl CommandLine {
                 if folders.iter().any(|f| w.starts_with(f)) {
                     bind("--bind", w);
                 }
+            }
+            for (k, val) in game_env {
+                v.extend(["--setenv".into(), k.clone(), val.clone()]);
+            }
+        } else {
+            for (k, val) in game_env {
+                v.push(format!("{k}={val}"));
             }
         }
         if let Some(cpus) = &self.cpus {
@@ -604,5 +632,83 @@ mod tests {
             Err(_) => eprintln!("bwrap not installed: skipped"),
         }
         std::fs::remove_dir_all(t).unwrap();
+    }
+
+    #[test]
+    fn game_env_is_injected_inside_bwrap_or_after_gamescope() {
+        let env = vec![
+            (
+                "LD_LIBRARY_PATH".to_string(),
+                "/c/lindbergh:/d/rt/lib".to_string(),
+            ),
+            ("XDG_CONFIG_HOME".to_string(), "/d/rt/config".to_string()),
+        ];
+        let with_bwrap = CommandLine {
+            gamescope: picture().args(false),
+            read_only: Some(vec!["/games".into()]),
+            cpus: Some("0,1".into()),
+            ..CommandLine::default()
+        };
+        let s = with_bwrap
+            .argv_with_env(true, &env, Path::new("/c/lindbergh/lindbergh"), &[])
+            .join(" ");
+        assert!(
+            s.ends_with(
+                " -- env ENABLE_GAMESCOPE_WSI=0 DISABLE_GAMESCOPE_WSI=1 \
+                 bwrap --dev-bind / / --ro-bind-try /games /games \
+                 --setenv LD_LIBRARY_PATH /c/lindbergh:/d/rt/lib \
+                 --setenv XDG_CONFIG_HOME /d/rt/config \
+                 taskset -c 0,1 /c/lindbergh/lindbergh"
+            ),
+            "{s}"
+        );
+
+        let without_bwrap = CommandLine {
+            read_only: None,
+            ..with_bwrap
+        };
+        let s = without_bwrap
+            .argv_with_env(true, &env, Path::new("/c/lindbergh/lindbergh"), &[])
+            .join(" ");
+        assert!(
+            s.ends_with(
+                " -- env ENABLE_GAMESCOPE_WSI=0 DISABLE_GAMESCOPE_WSI=1 \
+                 LD_LIBRARY_PATH=/c/lindbergh:/d/rt/lib \
+                 XDG_CONFIG_HOME=/d/rt/config \
+                 taskset -c 0,1 /c/lindbergh/lindbergh"
+            ),
+            "{s}"
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn bubblewrap_delivers_ld_library_path_through_setenv() {
+        let env = vec![(
+            "LD_LIBRARY_PATH".to_string(),
+            "/c/lindbergh:/d/rt/lib".to_string(),
+        )];
+        let line = CommandLine {
+            read_only: Some(vec!["/nonexistent-rea-library".into()]),
+            ..CommandLine::default()
+        };
+        let argv = line.argv_with_env(
+            false,
+            &env,
+            Path::new("sh"),
+            &[
+                "-c".into(),
+                "[ \"$LD_LIBRARY_PATH\" = '/c/lindbergh:/d/rt/lib' ]".into(),
+            ],
+        );
+        let bwrap = &argv[argv.iter().position(|a| a == "bwrap").unwrap()..];
+        match std::process::Command::new(&bwrap[0])
+            .args(&bwrap[1..])
+            .env_remove("LD_LIBRARY_PATH")
+            .output()
+        {
+            Ok(o) => assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr)),
+            Err(_) => eprintln!("bwrap not installed: skipped"),
+        }
     }
 }

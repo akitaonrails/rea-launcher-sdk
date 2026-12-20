@@ -140,6 +140,36 @@ pub fn default_interface(proc_net_route: &str) -> String {
         .unwrap_or_else(|| "lo".into())
 }
 
+/// Host HTTP/SOCKS proxy environment variables that must not leak into an
+/// arcade game session (`rea-teknoparrot-initial-d-series#48`).
+pub const PROXY_ENV_VARS: [&str; 8] = [
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "FTP_PROXY",
+    "ftp_proxy",
+];
+
+/// Removes host proxy environment variables from a child game session
+/// [`std::process::Command`] and sets `NO_PROXY=*` (`no_proxy=*`).
+///
+/// Arcade games talk only to local emulated cabinet services (`127.0.0.1`,
+/// `192.168.158.254`, etc.). On Windows, a child process's C runtime
+/// (`ucrtbase` / static UCRT `_environ`, read by Unreal Engine 4's `libcurl`)
+/// snapshots the Win32 environment block at process creation before any
+/// payload DLL's `SetEnvironmentVariableW` runs, so scrubbing must happen on
+/// the parent [`std::process::Command`] before spawn
+/// (`rea-teknoparrot-initial-d-series#48`).
+pub fn scrub_proxy_env(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    for key in PROXY_ENV_VARS {
+        cmd.env_remove(key);
+    }
+    cmd.env("NO_PROXY", "*").env("no_proxy", "*")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,5 +268,41 @@ mod tests {
         assert_eq!(default_interface(route), "eth0");
         assert_eq!(default_interface("Iface\tDestination\n"), "lo");
         assert_eq!(default_interface(""), "lo");
+    }
+
+    #[test]
+    fn scrub_proxy_env_removes_proxy_variables_and_sets_no_proxy_wildcard() {
+        use std::ffi::OsStr;
+        let mut cmd = std::process::Command::new("sh");
+        cmd.env("HTTP_PROXY", "http://127.0.0.1:7890")
+            .env("https_proxy", "http://127.0.0.1:7890")
+            .env("ALL_PROXY", "socks5://127.0.0.1:7890")
+            .env("KEEP_ME", "1");
+        scrub_proxy_env(&mut cmd);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        // Windows `Command` folds environment variable names case-insensitively
+        // into one `EnvKey` slot; Unix keeps both upper- and lower-case slots.
+        for key in PROXY_ENV_VARS {
+            assert!(
+                envs.iter()
+                    .any(|(k, v)| k.eq_ignore_ascii_case(key) && v.is_none()),
+                "expected {key} removed in {envs:?}"
+            );
+            #[cfg(unix)]
+            assert!(
+                envs.contains(&(OsStr::new(key), None)),
+                "expected exact {key} removed on Unix in {envs:?}"
+            );
+        }
+        assert!(
+            envs.iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("NO_PROXY") && *v == Some(OsStr::new("*")))
+        );
+        #[cfg(unix)]
+        {
+            assert!(envs.contains(&(OsStr::new("NO_PROXY"), Some(OsStr::new("*")))));
+            assert!(envs.contains(&(OsStr::new("no_proxy"), Some(OsStr::new("*")))));
+        }
+        assert!(envs.contains(&(OsStr::new("KEEP_ME"), Some(OsStr::new("1")))));
     }
 }

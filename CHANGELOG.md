@@ -9,6 +9,49 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-20
+
+### Migration
+
+- **TeknoParrot hub launchers (`Initial D`, `Sega`, `Wangan`): pass Linux game
+  environment variables through `gamescope::CommandLine::argv_with_env`, scrub
+  host proxy variables on spawned game sessions with
+  `session::scrub_proxy_env`, and match container output ownership to `/src`**
+  (rea-teknoparrot-initial-d-series#48, rea-teknoparrot-initial-d-series#49).
+  Who: Initial D, Sega and Wangan hub launchers. Do:
+  1. On Linux, pass `plan.game.env` (`LD_LIBRARY_PATH`, `XDG_*`, `WINE`, etc.)
+     to `CommandLine::argv_with_env` instead of setting it on the outer
+     `gamescope` process, where `cap_sys_nice=eip` (`AT_SECURE=1` on CachyOS,
+     Arch, SteamOS and Fedora) or a setuid `bwrap` strips `LD_LIBRARY_PATH`.
+  2. Call `rea_launcher::session::scrub_proxy_env(&mut cmd)` on spawned game
+     session commands so child C runtimes (`ucrtbase` / static UCRT `_environ`,
+     read by Unreal Engine 4's `libcurl`) never inherit `HTTP_PROXY`,
+     `HTTPS_PROXY` or `ALL_PROXY` from the host user environment.
+  3. In Docker/Podman component build scripts (`lindbergh`), copy all runtime
+     libraries inside the container before fixing ownership and match `/out`
+     to `stat -c '%u:%g' /src` instead of passing `-e OWNER=$(id -u):$(id -g)`
+     (`launcher-check` rule `container-chown`).
+  Verify: `sdk/scripts/launcher-check`, host and `x86_64` Windows Wine tests,
+  and golden `command-lines.txt` snapshots pass.
+
+### Added
+
+- `rea_launcher::gamescope::CommandLine::argv_with_env`: passes per-game
+  environment variables inside `bwrap` (`--setenv KEY VALUE`) when bubblewrap
+  runs, or in the inner `env` command after `gamescope --` when bubblewrap is
+  absent, keeping 32-bit `LD_LIBRARY_PATH` entries out of 64-bit `gamescope`
+  and `bwrap` and preventing `AT_SECURE=1` dynamic-linker scrubbing
+  (rea-teknoparrot-initial-d-series#49).
+- `rea_launcher::session::{PROXY_ENV_VARS, scrub_proxy_env}`: strips inherited
+  `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `FTP_PROXY` variables (both
+  cases) and sets `NO_PROXY=*` (`no_proxy=*`) on a child game session
+  `std::process::Command` before process creation
+  (rea-teknoparrot-initial-d-series#48).
+- `scripts/launcher-check` (`container-chown`, from `v0.18.0`): flags build
+  scripts that pass host `$(id -u):$(id -g)` into a container for `chown -R`,
+  which maps to subuid `100999` under rootless Podman
+  (rea-teknoparrot-initial-d-series#49).
+
 ## [0.17.1] - 2026-12-19
 
 ### Fixed
@@ -2228,6 +2271,8 @@ and OutRun 2006, each piece the reviewed best version across them
   `upstream-watch.yml`; `scripts/sdk-sync` to vendor and drift-check the
   shell and packaging files; `templates/deny.toml`.
 
+[Unreleased]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.15.3...v0.16.0

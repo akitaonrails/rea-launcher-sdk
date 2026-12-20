@@ -369,6 +369,27 @@ run "$L"
 printf '%s\n' "$out" | grep -q 'process-listing' && bad "safe listings, task scratch and vendored code pass: $out" \
   || ok "pgrep -x, ps comm, env -i, a value read from environ, a fake environ, .work/ and vendor/ pass"
 
+# --- rootless Podman container ownership ------------------------------------------------------------
+fresh
+mkdir -p "$L/scripts"
+cat > "$L/scripts/build.sh" <<'EOF'
+#!/bin/sh
+podman run --rm -v "$src:/src:ro" -v "$out:/out" -e OWNER="$(id -u):$(id -g)" ubuntu:22.04 sh /build.sh
+chown -R "${OWNER:-0:0}" /out
+EOF
+expect "host $(id -u):$(id -g) container chown before v0.18.0" warn container-chown
+replace "$L/sdk/VERSION" 'tag=v0.4.0' 'tag=v0.18.0'
+replace "$L/Cargo.toml" 'tag = "v0.4.0"' 'tag = "v0.18.0"'
+expect "host $(id -u):$(id -g) container chown on SDK v0.18.0 (initial-d#49)" error container-chown
+cat > "$L/scripts/build.sh" <<'EOF'
+#!/bin/sh
+src_owner=$(stat -c '%u:%g' /src)
+case $src_owner in 65534:* | *:65534) ;; *) chown -R "$src_owner" /out ;; esac
+EOF
+run "$L"
+printf '%s\n' "$out" | grep -q 'container-chown' && bad "stat -c %u:%g /src container chown passes: $out" \
+  || ok "stat -c %u:%g /src container chown passes"
+
 # --- real-game tests ------------------------------------------------------------------------------------
 fresh; drop_line "$L/linux/tests/e2e.sh" 'FX_E2E'
 expect "a real-game test with no opt-in (CMR3's e2e.sh, 2026-11-02)" error real-game-gated

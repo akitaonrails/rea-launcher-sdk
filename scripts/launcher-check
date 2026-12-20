@@ -69,7 +69,7 @@ own-fix-draft readme-sections readme-order readme-contributing readme-links
 readme-versions agents-pointer agents-duplicate sdk-workflows sdk-tag lld
 wine-tests look-flag look-sizes option-tests quit-paths issue-unknown-edition
 issue-bug-report sdk-update windows-subsystem bad-command-line action-flags exe-resources
-remote-injection release-notes watch-pins unwatched-pins innoextract wal-payloads known-folders sdl3-packaging process-listing
+remote-injection release-notes watch-pins unwatched-pins innoextract wal-payloads known-folders sdl3-packaging container-chown process-listing
 real-game-gated drm-exception virtual-store dll-unwind waivers'
 
 # rule ID: sets SEV (error|warn), SINCE (SDK tag or empty), FIX and WHY.
@@ -205,6 +205,9 @@ rule() {
     sdl3-packaging) SEV=error SINCE=v0.17.0
       WHY='rea-launcher-native statically links SDL 3.4.22 (sdl3-sys) and loads libusb-1.0 dynamically so USB HID gamepads such as the Nintendo Switch 2 Pro Controller initialize over USB (rea-teknoparrot-initial-d-series#32). Shipping top-level SDL2.dll or lib/libSDL2-2.0.so* leaves dead SDL2 binaries in the archive, and omitting libusb-1.0.dll from the Windows package drops USB HID initialization.'
       FIX='remove top-level SDL2.dll, lib/libSDL2-2.0.so* and SDL2 licence files from the packaging allowlists and scripts, build libusb with sdk/packaging/build-launcher.sh libusb dist/sdl3, and ship libusb-1.0.dll plus licenses/libusb-COPYING.txt (crates/rea-launcher-native/README.md, "MIGRATION")' ;;
+    container-chown) SEV=error SINCE=v0.18.0
+      WHY='In rootless Podman (CachyOS, SteamOS, Arch, Fedora), container UID 0 maps to the calling host user while container UID 1000 maps to host subuid 100999. Passing -e OWNER=$(id -u):$(id -g) and running chown -R "$OWNER" /out inside a build container stranded components/lindbergh as 100999:100999 on the host, so copying libssl.so.0.9.7 into it failed with Permission denied (rea-teknoparrot-initial-d-series#49).'
+      FIX='copy all build outputs inside the container before fixing ownership, and match ownership to a bind-mounted host directory inside the container (src_owner=$(stat -c "%u:%g" /src); case $src_owner in 65534:*|*:65534) ;; *) chown -R "$src_owner" /out ;; esac) instead of passing host $(id -u):$(id -g)' ;;
     innoextract) SEV=error
       WHY='A launcher that unpacks a game'"'"'s installer runs the bundled innoextract.exe (docs/playbooks/installers.md). Without its pins the package ships without it (or with an unverified copy), and without a THIRD_PARTY.md entry its zlib licence and the Boost, liblzma and libstdc++ texts go uncredited.'
       FIX='add the two pin lines (innoextract and innoextract-exe; sdk/packaging/innoextract.sh innoextract_pins prints them) to packaging/third-party.txt, bundle it with innoextract_bundle, and list innoextract 1.9 with its licences in THIRD_PARTY.md' ;;
@@ -935,6 +938,24 @@ done < "$T/scripts" > "$T/listing"
 while IFS="$(printf '\t')" read -r where what; do
   emit process-listing "$where" "$what"
 done < "$T/listing"
+
+# --- rootless Podman container ownership (rea-launcher-sdk >= v0.18.0) ------------------------------
+while IFS= read -r f; do
+  grep -Iq . "$f" 2>/dev/null || continue
+  awk -v f="$f" '
+    { l = $0; sub(/\r$/, "", l) }
+    l ~ /^[ \t]*(#|\/\/)/ { next }
+    l ~ /OWNER="\$\(id -u\):\$\(id -g\)"/ {
+      print f ":" FNR "\tpasses host $(id -u):$(id -g) into a container (maps to subuid 100999 under rootless Podman)"
+    }
+    l ~ /chown[ \t]+-R[ \t]+"?\$\{?OWNER/ {
+      print f ":" FNR "\tchowns container outputs to $OWNER instead of stat -c %u:%g on a bind-mounted host directory"
+    }
+  ' "$f"
+done < "$T/scripts" > "$T/container-chown"
+while IFS="$(printf '\t')" read -r where what; do
+  emit container-chown "$where" "$what"
+done < "$T/container-chown"
 
 # --- real-game tests: opt-in and headless ------------------------------------------------------------
 find . \( -path ./target -o -path ./sdk -o -path ./.git -o -path ./dist -o -path ./.rea-sdk -o -path ./.work \) -prune \
