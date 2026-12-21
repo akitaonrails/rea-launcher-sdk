@@ -317,6 +317,16 @@ launcher does; the layer itself has its own part.
   `rig::shows_virtual_wheel` over `dinput::list()` (one-shot, no worker)
   and writes the layer's `rea_wheel.ini` next to its DLL with
   `rig::save("", &setup, profile, HEADER)`.
+- **Seeding the game's own bindings.** Wiring `rea_dinput.dll` alone is not
+  enough: games written for 2000s DirectInput pads often default to combined
+  pedal axes (`lZ` or `lY`), bind menu navigation to `lY` (making pedals
+  scroll menus), or bind `A`/`B` to buttons `0` and `1` (which are shift
+  paddles on Thrustmaster and Fanatec wheels). Every `rea_dinput.dll`
+  launcher must also seed or patch the game's own DirectInput axis and
+  button bindings for `VIRTUAL` (using `known::lookup` for paddles and
+  `WheelButtons::from_cfg` for face/menu buttons), and check whether an
+  existing player save file overrides those defaults on load
+  (rea-outrun-2006#14).
 - **Calibration.** The tab runs the SDK wizard (accelerator, brake) over
   the wheel and every other non-pad device, then `rig::calibrate` saves
   the profile and points `pedals` at the device the pedals were found on.

@@ -9,6 +9,19 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-21
+
+### Fixed
+
+- `rea_launcher::wheel::known::WheelButtons`: added `WheelButtons::THRUSTMASTER`
+  for Thrustmaster wheels (`044f:*`), mapping `A`, `B`, `X`, `Y`, `Back` and
+  `Start` to DirectInput buttons `5`, `2`, `4`, `3`, `6` and `7` so face and
+  menu actions no longer collide with the shift paddles on buttons `0` and `1`
+  (rea-outrun-2006#14).
+- `rea_launcher::wheel::rig::joystate2`: normalized centred `0x0000FFFF`
+  (`LOWORD(dwPOV) == 0xFFFF`) DirectInput hat readings to `u32::MAX` and fell
+  back to `rgdwPOV[1..4]` when `rgdwPOV[0]` is centred (rea-outrun-2006#14).
+
 ## [0.18.0] - 2026-12-20
 
 ### Migration
@@ -2271,7 +2284,8 @@ and OutRun 2006, each piece the reviewed best version across them
   `upstream-watch.yml`; `scripts/sdk-sync` to vendor and drift-check the
   shell and packaging files; `templates/deny.toml`.
 
-[Unreleased]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.16.0...v0.17.0

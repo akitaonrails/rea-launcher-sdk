@@ -63,11 +63,25 @@ pub struct WheelButtons {
 }
 
 impl WheelButtons {
-    /// Generic wheel button fallback (standard HID / Logitech / Thrustmaster).
+    /// Generic wheel button fallback (standard HID).
     pub const GENERIC: WheelButtons = WheelButtons {
         a: 0,
         b: 1,
         x: 2,
+        y: 3,
+        start: 7,
+        back: 6,
+    };
+
+    /// Thrustmaster FFB wheels (`044f:*`: T150, TMX, T300RS, TX, T248, T-GT),
+    /// where DirectInput buttons 0 and 1 are the shift paddles and the four
+    /// rim face buttons are 5 (Cross / A), 2 (Circle / B), 4 (Square / X) and
+    /// 3 (Triangle / Y), with Share / View on 6 and Options / Menu on 7
+    /// (rea-outrun-2006#14).
+    pub const THRUSTMASTER: WheelButtons = WheelButtons {
+        a: 5,
+        b: 2,
+        x: 4,
         y: 3,
         start: 7,
         back: 6,
@@ -99,6 +113,7 @@ impl WheelButtons {
         match vid {
             FANATEC => WheelButtons::FANATEC,
             LOGITECH => WheelButtons::LOGITECH,
+            THRUSTMASTER => WheelButtons::THRUSTMASTER,
             _ => WheelButtons::GENERIC,
         }
     }
@@ -303,5 +318,19 @@ btn_b=aux:2
         assert_eq!(b.b, WheelButtons::GENERIC.b, "aux button ignored");
         assert_eq!(b.start, 11);
         assert_eq!(b.back, 10);
+    }
+
+    #[test]
+    fn thrustmaster_face_buttons_do_not_collide_with_shift_paddles() {
+        let t300 = lookup(0x044f, 0xb66e).unwrap();
+        assert_eq!(t300.paddles, Some((0, 1)));
+        let b = WheelButtons::for_device(t300.vid, t300.pid);
+        for face in [b.a, b.b, b.x, b.y, b.start, b.back] {
+            assert!(
+                face != 0 && face != 1,
+                "Thrustmaster face/menu button {face} collided with shift paddles (0, 1)"
+            );
+        }
+        assert_eq!((b.a, b.b, b.x, b.y, b.back, b.start), (5, 2, 4, 3, 6, 7));
     }
 }

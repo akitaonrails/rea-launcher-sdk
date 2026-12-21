@@ -120,8 +120,10 @@ pub const JOYSTATE2_SIZE: usize = 272;
 /// A `DIJOYSTATE2` as its bytes (both sides read it with
 /// `c_dfDIJoystick2`, so its layout is fixed): the eight axes of
 /// [`super::dinput::REAL_AXES`] at offsets 0..32 ([`reading`]), the first
-/// hat at 32, the first `buttons` buttons from 48. `None` for a buffer
-/// smaller than [`JOYSTATE2_SIZE`].
+/// active hat among `rgdwPOV[0..4]` at 32..48 (normalizing drivers that
+/// report a centred hat as `0x0000FFFF`, `LOWORD(dwPOV) == 0xFFFF`, to
+/// `u32::MAX`), and the first `buttons` buttons from 48. `None` for a
+/// buffer smaller than [`JOYSTATE2_SIZE`].
 pub fn joystate2(bytes: &[u8], buttons: usize) -> Option<(DeviceState, u32)> {
     if bytes.len() < JOYSTATE2_SIZE {
         return None;
@@ -129,7 +131,11 @@ pub fn joystate2(bytes: &[u8], buttons: usize) -> Option<(DeviceState, u32)> {
     let word =
         |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
     let axes = std::array::from_fn(|i| word(4 * i) as i32);
-    Some((reading(axes, &bytes[48..176], buttons.min(128)), word(32)))
+    let pov = (0..4)
+        .map(|i| word(32 + 4 * i))
+        .find(|&w| (w & 0xFFFF) != 0xFFFF)
+        .unwrap_or(u32::MAX);
+    Some((reading(axes, &bytes[48..176], buttons.min(128)), pov))
 }
 
 /// The devices that drive the virtual wheel, as indices into the list.
@@ -526,6 +532,15 @@ mod tests {
         assert_eq!(state.axes, vec![-32_768, 1, 2, 3, 4, 5, 6, 32_767]);
         assert_eq!((state.buttons, pov), (vec![false, false, true], 9_000));
         assert_eq!(joystate2(&raw[..100], 3), None);
+
+        // Some Windows DirectInput drivers report centred hats as 0x0000FFFF
+        // (LOWORD == 0xFFFF), and multi-hat rims may put the D-pad on rgdwPOV[1].
+        for i in 0..4 {
+            raw[32 + 4 * i..36 + 4 * i].copy_from_slice(&0x0000_FFFFu32.to_le_bytes());
+        }
+        assert_eq!(joystate2(&raw, 3).unwrap().1, u32::MAX);
+        raw[36..40].copy_from_slice(&18_000u32.to_le_bytes());
+        assert_eq!(joystate2(&raw, 3).unwrap().1, 18_000);
     }
 
     #[test]
