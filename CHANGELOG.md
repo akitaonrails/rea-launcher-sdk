@@ -9,6 +9,50 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-22
+
+### Migration
+
+- **Native SDL3 launchers on Windows (`Initial D`, `Sega`, `Wangan`): bump to
+  `v0.19.0` to restore DirectInput8 wheel detection and force feedback, and
+  optionally expose cabinet `Test` and `Service` buttons on the Controls page**
+  (rea-teknoparrot-initial-d-series#53, rea-teknoparrot-initial-d-series#54).
+  Who: Initial D, Sega and Wangan hub launchers. Do:
+  1. Bump `rea-launcher-sdk` to `v0.19.0` so Windows builds of `sdl3-sys`
+     compile `SDL_JOYSTICK_DINPUT` and `SDL_HAPTIC_DINPUT` and link `dinput8`.
+  2. Optionally replace `Bindings::load` / `Bindings::new` with
+     `Bindings::load_with_unbound` / `Bindings::with_unbound` passing
+     `&[Button::Test, Button::Service]` so players can remap cabinet operator
+     test and service buttons to wheel buttons, USB button boxes, or spare pad
+     inputs on the Controls page, and update the Controls page AccessKit
+     snapshots if those two rows are added.
+  Verify: `sdk/scripts/launcher-check`, host tests, and
+  `sdk/scripts/wine-test --target x86_64-pc-windows-gnu` pass.
+
+### Added
+
+- `rea_launcher::hub::bindings::Bindings::{with_unbound, from_cfg_with_unbound, load_with_unbound}`:
+  exposes extra cabinet buttons that have no default 10-button pad binding
+  (such as `Test` and `Service`) as `"-" ` rows on the Controls page so players
+  can bind them to wheel buttons, auxiliary USB button boxes, or spare pad
+  inputs (rea-teknoparrot-initial-d-series#54).
+- `rea-launcher-ui` (`hub`, Controls page): scales the two-column binding card's
+  row count (`c.layout.len().div_ceil(2).max(6)`) and row spacing when a hub has
+  13 or 14 layout rows, keeping every row inside the two columns without
+  overflowing onto the live-input card at `1280x720` or `1280x800`
+  (rea-teknoparrot-initial-d-series#54).
+
+### Fixed
+
+- `rea-launcher-native` (`sdl` and `feeder` features on Windows): enabled
+  `sdl3-sys/sdl-audio` on `cfg(windows)` so SDL 3.4.22's CMake keeps
+  `SDL_DIRECTX=ON` (`HAVE_DINPUT_H`), compiling in `SDL_JOYSTICK_DINPUT` and
+  `SDL_HAPTIC_DINPUT` and linking `dinput8.dll` (`Sdl::init` still starts only
+  joystick, gamepad, haptic, and event subsystems). Fixes the `v0.17.0`
+  regression where DirectInput wheels such as the Moza R3 were invisible on
+  Windows (`No controller found`) and had no DirectInput force feedback
+  (rea-teknoparrot-initial-d-series#53).
+
 ## [0.18.1] - 2026-12-21
 
 ### Fixed

@@ -158,6 +158,14 @@ assert!(push_right.direction[0] < 0 && push_right.level > 0);
 
 ## Migration
 
+v0.19.0: Windows builds of `sdl3-sys` now enable `sdl-audio` at compile time
+so SDL 3.4.22's CMake keeps `SDL_DIRECTX=ON` (`HAVE_DINPUT_H`), compiling in
+`SDL_JOYSTICK_DINPUT` and `SDL_HAPTIC_DINPUT` and linking `dinput8.dll`
+(`Sdl::init` still starts only joystick, gamepad, haptic and event subsystems).
+Fixes the v0.17.0 regression where DirectInput wheels such as the Moza R3 were
+not detected on Windows (`CHANGELOG.md`,
+rea-teknoparrot-initial-d-series#53).
+
 v0.17.0: `sdl` moved from dynamically linked SDL2 (`sdl2 0.38`) to
 statically linked SDL 3.4.22 (`sdl3-sys 0.7.4+SDL-3.4.22`), with dynamic
 `libusb-1.0` loading so USB bulk-endpoint controllers (Nintendo Switch 2

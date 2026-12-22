@@ -861,8 +861,19 @@ impl<B: HubBackend> HubApp<B> {
         let ix = lay.left() + 20.0;
         let colw = (lay.width() - 40.0) / 2.0;
         let rebindable = self.backend.rebindable();
+        let per_col = c.layout.len().div_ceil(2).max(6);
+        let step = if per_col > 6 {
+            (6.0 * 28.0) / per_col as f32
+        } else {
+            28.0
+        };
+        let pill_h = 22.0_f32.min(step - 2.0);
+        let hit_h = 24.0_f32.min(step);
         for (k, (what, keys)) in c.layout.iter().enumerate() {
-            let at = pos2(ix + (k / 6) as f32 * colw, y + (k % 6) as f32 * 28.0);
+            let at = pos2(
+                ix + (k / per_col) as f32 * colw,
+                y + (k % per_col) as f32 * step,
+            );
             let binding = rebindable.iter().position(|&row| row == k);
             let waiting = binding.is_some()
                 && (self.capture.as_ref().map(|c| c.n) == binding
@@ -870,7 +881,7 @@ impl<B: HubBackend> HubApp<B> {
             let shown = if waiting { "?" } else { keys.as_str() };
             let kf = semibold(size::NOTE);
             let kw = pen.width(shown, kf.clone()) + 14.0;
-            let kr = Rect::from_min_size(at, vec2(kw.max(36.0), 22.0));
+            let kr = Rect::from_min_size(at, vec2(kw.max(36.0), pill_h));
             let (stroke, fill) = if waiting {
                 (Stroke::new(2.0, t.lamp), Some(t.lamp))
             } else {
@@ -898,7 +909,7 @@ impl<B: HubBackend> HubApp<B> {
                     } else {
                         format!("{what}: {keys}. Change")
                     };
-                    let hit = Rect::from_min_size(at, vec2(colw - 12.0, 24.0));
+                    let hit = Rect::from_min_size(at, vec2(colw - 12.0, hit_h));
                     let resp = pen.semantic(
                         pen.id(("binding", k)),
                         hit,

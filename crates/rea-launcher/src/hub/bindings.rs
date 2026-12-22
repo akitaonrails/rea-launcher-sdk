@@ -29,16 +29,16 @@ pub struct Bindings<B: Control> {
 }
 
 impl<B: Control> Bindings<B> {
-    /// The layout `defaults`, unchanged.
-    pub fn new(defaults: PadMap<B>) -> Self {
+    /// The layout `defaults`, unchanged, plus any `unbound` buttons that have
+    /// no default pad input (such as cabinet `Test` and `Service`) so players
+    /// can still bind them to a wheel, button box or spare pad input.
+    pub fn with_unbound(defaults: PadMap<B>, unbound: &[B]) -> Self {
         let actions = [Action::Accelerate, Action::Brake]
             .into_iter()
-            .chain(
-                B::ALL
-                    .iter()
-                    .map(|&b| Action::Press(b))
-                    .filter(|&a| defaults.inputs(a).next().is_some()),
-            )
+            .chain(B::ALL.iter().copied().filter_map(|b| {
+                let a = Action::Press(b);
+                (defaults.inputs(a).next().is_some() || unbound.contains(&b)).then_some(a)
+            }))
             .collect();
         Bindings {
             map: defaults.clone(),
@@ -47,21 +47,40 @@ impl<B: Control> Bindings<B> {
         }
     }
 
-    /// `defaults` with the changes saved in `text` (`controls.cfg`).
-    pub fn from_cfg(text: &str, defaults: PadMap<B>) -> Self {
-        let mut b = Self::new(defaults);
+    /// The layout `defaults`, unchanged.
+    pub fn new(defaults: PadMap<B>) -> Self {
+        Self::with_unbound(defaults, &[])
+    }
+
+    /// `defaults` (plus `unbound` buttons) with the changes saved in `text`
+    /// (`controls.cfg`).
+    pub fn from_cfg_with_unbound(text: &str, defaults: PadMap<B>, unbound: &[B]) -> Self {
+        let mut b = Self::with_unbound(defaults, unbound);
         b.map = PadMap::from_cfg(text, &b.defaults);
         b
+    }
+
+    /// `defaults` with the changes saved in `text` (`controls.cfg`).
+    pub fn from_cfg(text: &str, defaults: PadMap<B>) -> Self {
+        Self::from_cfg_with_unbound(text, defaults, &[])
+    }
+
+    /// `defaults` (plus `unbound` buttons) with the changes saved in `file`;
+    /// a missing file is no change.
+    pub fn load_with_unbound(file: &Path, defaults: PadMap<B>, unbound: &[B]) -> io::Result<Self> {
+        match fs::read_to_string(file) {
+            Ok(text) => Ok(Self::from_cfg_with_unbound(&text, defaults, unbound)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                Ok(Self::with_unbound(defaults, unbound))
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// `defaults` with the changes saved in `file`; a missing file is no
     /// change.
     pub fn load(file: &Path, defaults: PadMap<B>) -> io::Result<Self> {
-        match fs::read_to_string(file) {
-            Ok(text) => Ok(Self::from_cfg(&text, defaults)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::new(defaults)),
-            Err(e) => Err(e),
-        }
+        Self::load_with_unbound(file, defaults, &[])
     }
 
     /// Writes the layout into `file`, keeping its other lines.
@@ -670,6 +689,81 @@ mod tests {
             Ok("Back to the default wheel layout. Saved.".into())
         );
         assert!(!file.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn with_unbound_exposes_cabinet_actions_for_wheel_and_pad_remapping() {
+        let dir = std::env::temp_dir().join(format!("rea-unbound-{}", std::process::id()));
+        let controls_file = dir.join("controls.cfg");
+        let wheel_file = dir.join("wheel.ini");
+        let _ = fs::remove_dir_all(&dir);
+
+        let unbound = &[Button::ALL[1], Button::ALL[2]];
+        let mut b = Bindings::load_with_unbound(&controls_file, defaults(), unbound).unwrap();
+        let rows = b.layout();
+        assert_eq!(rows.len(), 6, "Steer + Gas + Brake + 1 bound + 2 unbound");
+        assert_eq!(rows[4], (Button::ALL[1].label().into(), "-".into()));
+        assert_eq!(rows[5], (Button::ALL[2].label().into(), "-".into()));
+        assert_eq!(b.rebindable(), [1, 2, 3, 4, 5]);
+        assert_eq!(b.wheel_rebindable(), [0, 1, 2, 3, 4, 5]);
+
+        // Bind unbound cabinet row 4 on a pad and verify persistence through load_with_unbound.
+        b.rebind_saved(4, PadInput::RightStick, &controls_file)
+            .unwrap();
+        let reloaded = Bindings::load_with_unbound(&controls_file, defaults(), unbound).unwrap();
+        assert_eq!(reloaded.layout()[4].1, "R3");
+        assert_eq!(reloaded.layout()[5].1, "-");
+
+        // Bind unbound cabinet row 5 on an auxiliary USB button box (AUX BUTTON 4).
+        let wheel_id = DeviceId {
+            name: "MOZA R3".into(),
+            vid: 0x346e,
+            pid: 0x0005,
+            guid: "moza-guid".into(),
+        };
+        let box_id = DeviceId {
+            name: "USB Button Box".into(),
+            vid: 0x1209,
+            pid: 0x5678,
+            guid: "box-guid".into(),
+        };
+        let mut live = vec![
+            (
+                wheel_id.clone(),
+                DeviceState {
+                    axes: vec![0],
+                    buttons: vec![false; 16],
+                },
+            ),
+            (
+                box_id,
+                DeviceState {
+                    axes: vec![],
+                    buttons: vec![false; 12],
+                },
+            ),
+        ];
+        let mut profile = WheelProfile::guess(wheel_id, &live[0].1, None);
+        assert_eq!(b.wheel_layout(&profile)[5].1, "-");
+        let (mut reb, _) = WheelRebind::start(&b, 5, &profile, &live).unwrap();
+        let mut now = 0;
+        for _ in 0..wizard::WARM_UP_TICKS {
+            now += 4;
+            reb.tick(now, &b, &mut profile, &live, &wheel_file);
+        }
+        live[1].1.buttons[3] = true;
+        now += 4;
+        let expected = format!("{}: AUX BUTTON 4. Saved.", Button::ALL[2].label());
+        assert_eq!(
+            reb.tick(now, &b, &mut profile, &live, &wheel_file),
+            WheelRebindStep::Saved(Ok(expected))
+        );
+        assert_eq!(b.wheel_layout(&profile)[5].1, "AUX BUTTON 4");
+        let saved_wheel = fs::read_to_string(&wheel_file).unwrap();
+        let reloaded_wheel = WheelProfile::<Button>::from_cfg(&saved_wheel).unwrap();
+        assert_eq!(b.wheel_layout(&reloaded_wheel)[5].1, "AUX BUTTON 4");
+
         fs::remove_dir_all(&dir).unwrap();
     }
 }

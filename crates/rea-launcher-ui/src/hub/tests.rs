@@ -1505,6 +1505,48 @@ fn a_controller_error_is_explained() {
     assert!(says(&h, "Controller: Controllers unavailable"));
 }
 
+#[test]
+fn controls_layout_fits_thirteen_and_fourteen_rows_in_two_columns() {
+    for size in [SIZE_720, SIZE_800] {
+        for count in [13_usize, 14] {
+            let t = tmp(&format!("controls-rows-{}-{count}", size.y));
+            let lib = t.join("games");
+            std::fs::create_dir_all(&lib).unwrap();
+            let mut config = HubConfig::new(&FIELDS);
+            config.add_library(&lib);
+            config.save(&paths_in(&t).config_file(), &FIELDS).unwrap();
+            let mut fake = Fake::new(paths_in(&t));
+            fake.wheel_active = true;
+            fake.rebindable = (0..count).collect();
+            fake.controls.layout = (0..count)
+                .map(|i| {
+                    (
+                        format!("Control row {}", i + 1),
+                        format!("BUTTON {}", i + 1),
+                    )
+                })
+                .collect();
+            let mut h = testing::harness(spec(&t, HubLayout::DEFAULT), fake, size);
+            testing::wait(&mut h, "the scan", |a| a.library().is_some());
+            open_tab(&mut h, Tab::Controls);
+            h.run_steps(2);
+            let misfits = testing::misfits(&h);
+            assert!(misfits.is_empty(), "{count} rows at {size:?}: {misfits:#?}");
+            let ppp = h.ctx.pixels_per_point();
+            let split_px = (1280.0_f32.min(size.x / ppp) * 0.50 + 16.0) * ppp;
+            for i in 0..count {
+                let label = format!("Control row {}: BUTTON {}. Change", i + 1, i + 1);
+                let node = h.get_by_role_and_label(Role::Button, &label);
+                let b = node.accesskit_node().bounding_box().unwrap();
+                assert!(
+                    (b.x1 as f32) <= split_px,
+                    "row {i} overflowed the two-column layout card ({b:?} > {split_px}) at {size:?}"
+                );
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------ layout
 
 /// Every page and overlay at `size`, in both row layouts.

@@ -532,6 +532,23 @@ mod tests {
     fn sdl_starts_headless_once_and_lists_devices() {
         let sdl = Sdl::init(&[("SDL_JOYSTICK_HIDAPI", "0")]).expect("SDL starts without a display");
         assert!(Sdl::init(&[]).is_err(), "a second SDL is refused");
+        #[cfg(windows)]
+        {
+            // Regression test for rea-teknoparrot-initial-d-series#53:
+            // SDL3's CMake gates HAVE_DINPUT_H behind SDL_DIRECTX (off when
+            // both SDL_AUDIO and SDL_VIDEO are disabled), which dropped
+            // SDL_JOYSTICK_DINPUT and SDL_HAPTIC_DINPUT on Windows. When the
+            // DirectInput8 backend is compiled in, SDL_Init loads dinput8.dll.
+            let dinput8 = unsafe {
+                windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(windows_sys::w!(
+                    "dinput8.dll"
+                ))
+            };
+            assert!(
+                !dinput8.is_null(),
+                "SDL3 must compile and initialise its DirectInput8 joystick and haptic backend on Windows"
+            );
+        }
         let mut devices = Devices::new(&sdl, HapticPolicy::default());
         devices.pump();
         for (i, d) in devices.list().iter().enumerate() {

@@ -49,6 +49,15 @@ feeder = [
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
+# SDL3's CMake enables `SDL_DIRECTX` (and therefore `HAVE_DINPUT_H`,
+# `SDL_JOYSTICK_DINPUT`, `SDL_HAPTIC_DINPUT`, and `-ldinput8`) only when at
+# least one of `SDL_AUDIO` or `SDL_VIDEO` is enabled on Windows. Enabling
+# `sdl-audio` on Windows compiles the DirectInput8 wheel and force-feedback
+# backends without pulling in video/OpenGL/Vulkan; `Sdl::init` never starts
+# the audio subsystem at runtime (rea-teknoparrot-initial-d-series#53).
+[target.'cfg(windows)'.dependencies]
+sdl3-sys = { version = "0.7.4", default-features = false, features = ["sdl-audio"], optional = true }
+
 [target.'cfg(windows)'.dependencies.windows-sys]
 workspace = true
 features = [
@@ -58,7 +67,12 @@ features = [
     "Win32_System_Threading",
 ]
 
-# The Windows group test's stand-in game window.
+# The Windows group test's stand-in game window and the SDL DirectInput8 check.
 [target.'cfg(windows)'.dev-dependencies.windows-sys]
 workspace = true
-features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"]
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+]
