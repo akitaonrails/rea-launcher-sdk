@@ -36,7 +36,7 @@ version:
 | `torrent` | `Torrent::from_bytes/from_file`: the parsed `.torrent` pin — infohash, name, size, trackers, the file itself — and its magnet link |
 | `create` | `create(path, trackers, piece_length)`: builds the `.torrent` a launcher pins, from the unpacked component's folder or the installer file; packaging-time tooling, deterministic for the same payload |
 | `swarm` | `Swarm::start/add/status/pause/stop`: the engine on a private thread and runtime, `Add` (folder, first peers), `Status` (`Checking`/`Fetching`/`Sharing`/`Paused`/`Failed`, peers, rates, plain-language `text()`) |
-| `bin rea-seed` | The windowless seeder: `rea-seed [--port N] [--no-dht] <torrent-file> <payload-folder>…`, a status line per torrent, Ctrl-C exits |
+| `bin rea-seed` | The windowless seeder: `rea-seed [--port N] [--no-dht] <torrent-file> <payload-folder>…`, a status line per torrent, Ctrl-C exits — and `rea-seed --create-torrent <payload-folder> <out.torrent> [tracker…]`, the packaging-time builder of the `.torrent` a launcher pins (deterministic for the same payload) |
 
 `rea-launcher-ui` does **not** depend on this crate: the window takes
 plain data (`DownloadState::FromPlayers`, the seed row's status string)

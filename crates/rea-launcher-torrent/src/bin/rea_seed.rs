@@ -6,6 +6,7 @@
 //!
 //! ```text
 //! rea-seed [--port N] [--no-dht] <torrent-file> <payload-folder> [...]
+//! rea-seed --create-torrent <payload-folder> <out.torrent> [tracker...]
 //! ```
 //!
 //! Each `<torrent-file> <payload-folder>` pair is one pinned payload to
@@ -13,8 +14,14 @@
 //! folder). Status lines print every `--interval` seconds; Ctrl-C exits.
 //! The `.torrent` files are the launcher's pins — the payload is only
 //! ever read, never modified.
+//!
+//! `--create-torrent` is the packaging-time half: it builds the
+//! `.torrent` a launcher pins from the exact payload folder (a
+//! component's unpacked tree, or a single file), with the piece hashes
+//! that fix it. Deterministic for the same payload; re-create only for
+//! a new version, or the swarm's identity breaks.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rea_launcher_torrent::{Add, Options, Swarm, Torrent};
@@ -25,7 +32,13 @@ fn usage() -> i32 {
              <torrent-file> <payload-folder> [<torrent-file> <payload-folder> ...]\n\
              \n\
              Seeds the pinned payloads and prints a status line per torrent\n\
-             every interval. Ctrl-C exits; the payloads are only read."
+             every interval. Ctrl-C exits; the payloads are only read.\n\
+             \n\
+             rea-seed --create-torrent <payload-folder> <out.torrent> [tracker...]\n\
+             \n\
+             Builds the .torrent a launcher pins, from the exact payload\n\
+             folder (or file). Re-create only for a new version of the\n\
+             payload: the infohash is the swarm's identity."
     );
     2
 }
@@ -38,6 +51,18 @@ fn main() {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--create-torrent" => {
+                let Some(payload) = args.next() else {
+                    eprintln!("--create-torrent needs a payload folder and an output file");
+                    std::process::exit(usage());
+                };
+                let Some(out) = args.next() else {
+                    eprintln!("--create-torrent needs an output file after {payload}");
+                    std::process::exit(usage());
+                };
+                let trackers: Vec<String> = args.collect();
+                std::process::exit(create(&payload, &out, &trackers));
+            }
             "--port" => {
                 let Some(value) = args.next() else {
                     eprintln!("--port needs a number");
@@ -157,8 +182,37 @@ fn humantime(total: Duration) -> String {
     }
 }
 
+/// `--create-torrent`: build the `.torrent` a launcher pins. The exit
+/// code says how it went; the infohash is printed for the commit message
+/// and the release notes.
+fn create(payload: &str, out: &str, trackers: &[String]) -> i32 {
+    match rea_launcher_torrent::create(Path::new(payload), trackers, None) {
+        Ok(created) => {
+            if let Err(e) = std::fs::write(out, &created.bytes) {
+                eprintln!("cannot write {out}: {e}");
+                return 1;
+            }
+            println!(
+                "wrote {out}: {} ({:.0} MB), magnet {}",
+                rea_launcher_torrent::Torrent::from_bytes(created.bytes)
+                    .map(|t| t.name)
+                    .unwrap_or_default(),
+                created.size as f64 / 1e6,
+                created.magnet
+            );
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn uptime_reads_like_plain_time() {
         use super::humantime;
@@ -180,5 +234,26 @@ mod tests {
         for flag in ["--port", "--no-dht", "--interval"] {
             assert!(text.contains(flag), "{flag} missing from the usage");
         }
+    }
+
+    #[test]
+    fn a_torrent_can_be_created_from_the_command_line() {
+        // The create path over a synthetic payload: the same helper the
+        // packaging script calls, proven without any network.
+        let payload = std::env::temp_dir().join(format!("rea-seed-create-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&payload);
+        std::fs::create_dir_all(&payload).unwrap();
+        std::fs::write(payload.join("Readme.txt"), b"the pack\n").unwrap();
+        let out = payload.with_extension("torrent");
+        let trackers = ["udp://tracker.opentrackr.org:1337/announce".to_owned()];
+        assert_eq!(
+            create(payload.to_str().unwrap(), out.to_str().unwrap(), &trackers),
+            0
+        );
+        let torrent = rea_launcher_torrent::Torrent::from_file(&out).unwrap();
+        assert_eq!(torrent.trackers, trackers);
+        assert_eq!(torrent.size, 9);
+        let _ = std::fs::remove_dir_all(&payload);
+        let _ = std::fs::remove_file(&out);
     }
 }
