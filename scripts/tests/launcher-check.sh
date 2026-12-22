@@ -154,6 +154,15 @@ expect "a bundled Microsoft DLL without its override" warn ms-dll-overrides
 printf 'const OVERRIDES: &[&str] = &["d3dx9_43"];\n' >> "$L/crates/fx-launcher/src/main.rs"
 run "$L"; printf '%s\n' "$out" | grep -q ms-dll-overrides && bad "an overridden DLL still reported" || ok "an overridden DLL passes"
 
+# --- where the game comes from --------------------------------------------------------
+fresh; drop_line "$L/crates/fx-launcher/src/main.rs" 'const SOURCES: &[Source] ='
+drop_line "$L/crates/fx-launcher/src/main.rs" 'use rea_launcher::sources::Source;'
+expect "no curated sources before v0.20.0" warn get-game
+replace "$L/sdk/VERSION" 'tag=v0.4.0' 'tag=v0.20.0'
+expect "no curated sources on SDK v0.20.0" error get-game
+fresh; printf '\nuse rea_launcher_ui::sources;\nfn drawn() { let _ = sources::row; }\n' >> "$L/crates/fx-launcher/src/main.rs"
+run "$L"; printf '%s\n' "$out" | grep -q 'get-game' && bad "the imported short form counts: $out" || ok "the imported short form counts"
+
 # --- own fixes have drafts -------------------------------------------------------------------
 fresh; replace "$L/docs/RESEARCH.md" '(draft C1)' 'LD_PRELOAD shim'
 expect "an own fix that cites no draft (DiRT Rally)" error own-fix-draft

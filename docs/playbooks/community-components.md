@@ -122,3 +122,62 @@ Use `rea_launcher::download` with the platform fetcher
 `THIRD_PARTY.md`: component, version, licence, source URL, how it ships
 (bundled / downloaded / built). README credits section names every
 community project the launcher stands on.
+
+## 7. The swarm: BitTorrent fallback and seeding
+
+The same component can have a **second way to reach the player**: a
+pinned torrent, fetched from other players when every HTTPS source is
+gone. The rules above still hold — the HTTPS pin stays the primary,
+bundled still beats both — the swarm is the fallback that cannot be
+delisted, and it works only for what the player asked for.
+
+- **Pin it as data.** Commit a `.torrent` file next to the HTTPS pin
+  (`packaging/<name>.torrent`), built at packaging time from the exact
+  payload the pin describes — for a pack, the *unpacked* tree (paths
+  relative to the release folder, so a seeder points straight at what
+  is installed); for an installer, the installer file. Build it with
+  `rea_launcher_torrent::create` (deterministic for the same payload);
+  record the infohash in the commit message. A `.torrent` is metadata
+  — names, sizes, piece hashes — never game bytes, so committing it is
+  not shipping the payload. Re-create it **only** for a new version of
+  the payload: the infohash is the swarm's identity, and a rebuilt
+  payload breaks the swarm.
+- **Two buttons, always.** The window's download row shows Download
+  (the primary source) *and* "From other players" side by side, so the
+  player always sees the second way exists; never switch silently.
+  Status while fetching says players, not a server: "Fetching 120 of
+  326 MB from 3 players".
+- **Discovery with no server of ours.** The pin's trackers are two or
+  three long-lived open trackers (`udp://` or `http://` announce URLs —
+  the engine is built without TLS), plus DHT through the public
+  bootstrap nodes, plus peer exchange. UPnP port mapping is a player
+  opt-in (`Swarm::start`), because it configures the player's router.
+- **Verify like any pin.** The torrent's piece hashes make altered
+  bytes impossible to serve; after the fetch, the payload still passes
+  the HTTPS pin's SHA-256 and the normal install path
+  (`download::install_with` finds the verified files, writes the
+  marker, and the component turns on as usual).
+- **Seed what is installed, tied to the launcher.** A `seed` option
+  (window toggle, `launcher.cfg` key, flag — the option table, like
+  any other) starts a `Swarm` over the installed, marker-verified
+  payload when the window is open and the game runs; it stops with
+  the launcher (drop the `Swarm`), so nothing is left behind. Only
+  marker-verified content is ever announced — never a modified
+  runtime copy.
+- **The headless seeder.** `rea-seed` (in `rea-launcher-torrent`) is
+  the same engine without a window, for the owner's and enthusiasts'
+  always-on machines: `rea-seed <torrent-file> <payload-folder>…`.
+  Bundle it in the package when the launcher ships the swarm, and say
+  in the README what it does and that payloads are only read.
+- **Game data is the owner's decision, per game.** Seeding or
+  distributing the game itself — as opposed to community components
+  the licences already let us mirror — is recorded like a DRM
+  exception: the decision and reason in `docs/RESEARCH.md` and
+  `AGENTS.md`, the waiver line in `.rea-check-waivers`. The launcher
+  never links to a build whose DRM someone else removed.
+- **Antivirus.** A torrent engine opens listening sockets and talks
+  P2P — patterns Defender heuristics dislike (this family was flagged
+  twice). It stays opt-in (off by default), named and versioned, and
+  the README's SmartScreen paragraph says what the toggle does. Tests
+  bind loopback only; no test ever touches a real tracker, DHT or
+  peer.

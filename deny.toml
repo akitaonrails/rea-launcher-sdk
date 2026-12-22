@@ -1,10 +1,27 @@
 [advisories]
+ignore = [
+    # ringbuf 0.4: `Consumer::skip`/`clear` can double-free when an element's
+    # Drop panics (RUSTSEC-2026-0293). librqbit-utp pins 0.4.7 and its ring
+    # buffers hold plain bytes, whose Drop cannot panic, so the path is not
+    # reachable through us. Revisit when rqbit pins ringbuf 0.5.2+.
+    "RUSTSEC-2026-0293",
+    # chrono is unmaintained (RUSTSEC-2026-0543); librqbit-dht still uses it.
+    # Not a vulnerability; no upgrade exists until upstream moves.
+    "RUSTSEC-2026-0543",
+    # crypto-hash is unmaintained (RUSTSEC-2025-0060). It is librqbit's
+    # pure-Rust SHA-1 backend — the one that needs neither NASM (aws-lc, so
+    # i686 Windows cross-builds link) nor OpenSSL (native-tls, so every Linux
+    # build host needs nothing new). Not a vulnerability.
+    "RUSTSEC-2025-0060",
+]
 
 [licenses]
 # rea-launcher-native's `sdl` feature brings sdl3-sys and sdl3-src (Zlib),
 # compiling SDL3 statically from pure C source. A Windows hub that bundles
 # libusb-1.0.dll (LGPL-2.1-or-later, dynamically loaded by SDL3 via LoadLibrary)
 # lists both SDL3 and libusb in THIRD_PARTY.md.
+# CDLA-Permissive-2.0: webpki-root-certs' root-certificate bundle (a permissive
+# data licence), pulled by librqbit's rustls trackers/web-seed fetcher.
 allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
@@ -12,6 +29,7 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "CC0-1.0",
+    "CDLA-Permissive-2.0",
     "ISC",
     "MIT",
     "MPL-2.0",

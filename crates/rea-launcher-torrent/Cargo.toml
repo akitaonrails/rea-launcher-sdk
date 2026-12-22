@@ -1,0 +1,33 @@
+[package]
+name = "rea-launcher-torrent"
+description = "BitTorrent sharing for the rea retro-game launchers: pinned torrents, seeding while the launcher runs, and a player-to-player fallback download when a primary source is gone"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The engine: DHT, peer exchange, trackers, check-and-seed over existing
+# files. No TLS feature: reqwest stays http/udp-only, so no OpenSSL on
+# Linux hosts and no NASM-demanding aws-lc on i686 Windows cross-builds —
+# pinned trackers are `udp://`/`http://` announce URLs (ours are), which
+# need none. The HTTP API and its client are off too.
+librqbit = { version = "9.1.0", default-features = false }
+# The engine's SHA-1 backends are features of its support crates; pick
+# the pure-Rust one (crypto-hash) for both the wrapper and the core, or
+# nothing compiles (and the aws-lc backend would need NASM on Windows).
+librqbit-core = { version = "9.1.0", default-features = false, features = ["sha1-crypto-hash"] }
+librqbit-sha1-wrapper = { version = "9.1.0", default-features = false, features = ["sha1-crypto-hash"] }
+# The engine's async runtime, driven on our own thread.
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
+# The stop token the engine and our thread share (librqbit's own
+# dependency, so the types line up).
+tokio-util = { version = "0.7", default-features = false }
+# rea-seed's console output (the library itself stays quiet: no
+# subscriber, no logs, unless the host installs one).
+tracing = "0.1"
+
+[[bin]]
+name = "rea-seed"
+path = "src/bin/rea_seed.rs"

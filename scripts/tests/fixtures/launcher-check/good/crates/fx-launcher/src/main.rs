@@ -19,3 +19,8 @@ fn main() {
     };
     let _ = audience;
 }
+
+// Where the game legitimately comes from (the "Get the game" row and
+// --get-game): the owner's checked list.
+use rea_launcher::sources::Source;
+const SOURCES: &[Source] = &[Source { label: "GOG", url: "https://www.gog.com/en/game/fx_rally", note: None }];

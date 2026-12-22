@@ -1,0 +1,14 @@
+# cargo audit's ignore list mirrors deny.toml's, with the same reasons:
+# the three advisories the librqbit tree drags in.
+[advisories]
+ignore = [
+    # ringbuf 0.4: Consumer::skip/clear can double-free when an element's Drop
+    # panics. librqbit-utp pins 0.4.7 and its ring buffers hold plain bytes,
+    # whose Drop cannot panic. Revisit when rqbit pins ringbuf 0.5.2+.
+    "RUSTSEC-2026-0293",
+    # chrono is unmaintained; librqbit-dht still uses it. Not a vulnerability.
+    "RUSTSEC-2026-0543",
+    # crypto-hash is unmaintained. It is librqbit's pure-Rust SHA-1 backend —
+    # the one that needs neither NASM nor OpenSSL. Not a vulnerability.
+    "RUSTSEC-2025-0060",
+]

@@ -35,6 +35,7 @@ pub mod procs;
 pub mod runtime;
 pub mod saves;
 pub mod session;
+pub mod sources;
 pub mod testing;
 pub mod wal;
 pub mod wheel;

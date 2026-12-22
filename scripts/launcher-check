@@ -65,7 +65,7 @@ WAIVERS_FILE='.rea-check-waivers'
 
 RULES='snapshots snapshot-version snapshot-helper audience instance instance-unix
 window-lookup native-report native-pad glx-restart light-widgets ms-dll-overrides
-own-fix-draft readme-sections readme-order readme-contributing readme-links
+own-fix-draft get-game readme-sections readme-order readme-contributing readme-links
 readme-versions agents-pointer agents-duplicate sdk-workflows sdk-tag lld
 wine-tests look-flag look-sizes option-tests quit-paths issue-unknown-edition
 issue-bug-report sdk-update windows-subsystem bad-command-line action-flags exe-resources
@@ -115,6 +115,9 @@ rule() {
     own-fix-draft) SEV=error
       WHY='A fix we found ourselves is owed back to the community (STANDARDS "Contribute back"). DiRT Rally and CMR1 left CONTRIBUTIONS.md empty while shipping their own fixes.'
       FIX='write a draft in docs/CONTRIBUTIONS.md (a table row with an id such as C1, and its text) and cite the id in the RESEARCH.md row; or write "no draft: <reason>" in that row' ;;
+    get-game) SEV=error SINCE=v0.20.0
+      WHY='A player without the game searches its name and lands on malware; the launcher is the one place that knows the legitimate sources (STANDARDS, "Tell the player where the game comes from").'
+      FIX='record the owner-checked sources as a &[rea_launcher::sources::Source] table, draw them with rea_launcher_ui::sources::row and print them from --get-game; when the game has no linkable source (arcade dumps), the owner waives this rule with a reason' ;;
     readme-sections) SEV=error
       WHY='Players move between launchers; every README has the same sections (docs/playbooks/readme.md, "The outline").'
       FIX='add the missing headings with the exact wording of docs/playbooks/readme.md (templates/launcher/README.md has them all)' ;;
@@ -465,6 +468,15 @@ while IFS= read -r dll; do
 done < "$T/msdlls" > "$T/msmissing"
 if [ -s "$T/msmissing" ]; then
   emit ms-dll-overrides packaging/package.allow "bundled, but not in the code's DLL overrides: $(tr '\n' ' ' < "$T/msmissing" | sed 's/ $//')"
+fi
+
+# --- where the game comes from -------------------------------------------------------
+# The curated sources table (or its absence) is a launcher decision; the
+# check only names the pattern: the table, the row that draws it, or the
+# printer behind --get-game. Both spellings count (fully qualified, and
+# the imported short form).
+if ! grep -qE 'sources::(Source|row|printed)' "$T/code.txt"; then
+  emit get-game "$MAIN_RS" "the launcher never says where the game comes from (no rea_launcher::sources table)"
 fi
 
 # --- own fixes have drafts -----------------------------------------------------------

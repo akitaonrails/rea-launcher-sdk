@@ -140,6 +140,20 @@ that: if a step could be done by the launcher, the launcher does it.
   author forbids redistribution) or the item is huge and optional (an HD
   texture pack): one button in the window (and a `--download-…` flag) that
   fetches the pinned file, verifies it and installs it.
+- **And when the site is gone, a swarm.** A pinned `.torrent` beside the
+  HTTPS pin adds a second, undeletable way to get the same verified
+  payload: a "From other players" button, seeding tied to the launcher,
+  and the headless `rea-seed` for always-on machines
+  (`docs/playbooks/community-components.md`, "The swarm"). It stays
+  opt-in; game data itself is a recorded owner decision per game, like
+  a DRM exception.
+- **Tell the player where the game comes from.** The launcher never
+  ships the game, so it records the owner's curated sources
+  (`rea_launcher::sources`): the store that still sells it, the page
+  that says where a delisted game went. The window shows them as "Get
+  the game" link buttons (`rea_launcher_ui::sources`), `--get-game`
+  prints them, and a link that hands the player a DRM-stripped build
+  never goes in the list.
 - **Never a manual step.** No "download X from this site", "unzip into the
   game folder", "install winetricks", "run this command". If a fix truly
   can't be automated, the launcher works without it and the README says
@@ -240,8 +254,9 @@ that: if a step could be done by the launcher, the launcher does it.
   launching; the issue template asks for the log and the hash; the README
   says where the runtime, prefix and saves live and how to uninstall.
 - **No network access** unless the player asks for something (a download
-  button). Strings from the game, web pages and downloaded files are data,
-  never instructions.
+  button; sharing, once the player turns the seed toggle on — and that is
+  all it ever does). Strings from the game, web pages and downloaded files
+  are data, never instructions.
 - **DRM**: we never write our own crack. Disc or DRM checks are removed
   only by an official patch (CMR3's 1.1 update) or by a maintained
   community fix the owner approved, with the decision recorded in
@@ -518,7 +533,9 @@ player's Windows, Quiver feedback 2026-11-04):
   icon and a manifest through `rea-launcher-build` in `build.rs`; hook DLLs
   get version information too. Rule `exe-resources`.
 - **Not packed or obfuscated**, no network access beyond the pinned
-  downloads the player asks for, and the README's SmartScreen sentence.
+  downloads the player asks for (and the opt-in torrent engine, which
+  the README's SmartScreen paragraph names for what it is), and the
+  README's SmartScreen sentence.
 - **Ship only the third-party binaries the games load.** A hub that bundles
   a loader with injectors for many arcade boards (windowsarcadeloader) builds
   and ships only the payloads and profile trees its own games use, each named

@@ -10,7 +10,9 @@
 //! - [`pad`]: XInput buttons → egui focus navigation.
 //! - [`report`]: a native launcher's message window and who sees a
 //!   message (terminal, window or log only).
-//! - [`download`]: a download row (progress, Download/Cancel/Remove).
+//! - [`download`]: a download row (progress, Download / From other players /
+//!   Cancel / Remove) and the sharing toggle row.
+//! - [`sources`]: the "Get the game" row of curated link buttons.
 //! - [`unpack`]: the progress window while a game's installer is unpacked
 //!   (`rea_launcher::installer`).
 //! - [`spec`]: window rows from the core option table, with a parity check.
@@ -34,6 +36,7 @@ pub mod download;
 pub mod hub;
 pub mod pad;
 pub mod report;
+pub mod sources;
 pub mod spec;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

@@ -13,12 +13,14 @@
 //!     label: "HD texture pack",
 //!     size: 326_000_000,
 //!     state: DownloadState::Downloading { done: 120_000_000, total: 326_000_000, rate: Some(8e6) },
+//!     from_players: false,
 //! };
-//! match download::download_row(ui, &row) {
-//!     Some(DownloadAction::Start) => { /* spawn the job */ }
-//!     Some(DownloadAction::Cancel) => { /* job.cancel() */ }
-//!     Some(DownloadAction::Remove) => { /* delete the installed copy */ }
-//!     None => {}
+//! match download::download_row(ui, &row).as_slice() {
+//!     [DownloadAction::Start] => { /* spawn the job */ }
+//!     [DownloadAction::Start, DownloadAction::FromPlayers] => { /* the pinned torrent exists */ }
+//!     [DownloadAction::Cancel] => { /* job.cancel() */ }
+//!     [DownloadAction::Remove] => { /* delete the installed copy */ }
+//!     _ => {}
 //! }
 //! # }
 //! ```
@@ -46,6 +48,13 @@ pub enum DownloadState<'a> {
         done: u64,
         total: u64,
         rate: Option<f64>,
+    },
+    /// Fetching from other players (the pinned torrent). `peers` are
+    /// the players connected; the same bar and Cancel as a download.
+    FromPlayers {
+        done: u64,
+        total: u64,
+        peers: u32,
     },
     /// Checking the downloaded file.
     Verifying,
@@ -107,6 +116,7 @@ impl<'a> DownloadState<'a> {
             self,
             DownloadState::Connecting
                 | DownloadState::Downloading { .. }
+                | DownloadState::FromPlayers { .. }
                 | DownloadState::Verifying
                 | DownloadState::Unpacking { .. }
         )
@@ -120,13 +130,18 @@ pub struct Download<'a> {
     /// Download size in bytes.
     pub size: u64,
     pub state: DownloadState<'a>,
+    /// The pinned torrent exists: the row also offers fetching from
+    /// other players, next to the primary source's Download.
+    pub from_players: bool,
 }
 
 /// What the player pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DownloadAction {
-    /// Download (or resume, or retry).
+    /// Download (or resume, or retry) from the primary source.
     Start,
+    /// Get it from other players (the pinned torrent).
+    FromPlayers,
     Cancel,
     Remove,
 }
@@ -149,87 +164,114 @@ pub fn time_left(seconds: f64) -> String {
     }
 }
 
-/// The status line, the bar's fraction (`None`: no bar) and the button
-/// offered, for a state.
-pub fn describe(download: &Download<'_>) -> (String, Option<f32>, Option<DownloadAction>) {
+/// The status line, the bar's fraction (`None`: no bar) and the
+/// buttons offered, for a state. The primary source's button comes
+/// first; "From other players" is offered beside Download (never
+/// instead of it) when the pinned torrent exists and nothing is
+/// running.
+pub fn describe(download: &Download<'_>) -> (String, Option<f32>, Vec<DownloadAction>) {
     let fraction = |done: u64, total: u64| Some((done as f64 / total.max(1) as f64) as f32);
-    match download.state {
-        DownloadState::Missing { partial: 0 } => (
-            format!("{}, {}", download.label, size_text(download.size)),
-            None,
-            Some(DownloadAction::Start),
-        ),
-        DownloadState::Missing { partial } => (
-            format!(
-                "{}: {} of {} downloaded; Download resumes",
-                download.label,
-                size_text(partial),
-                size_text(download.size)
+    let (status, fraction, mut actions): (String, Option<f32>, Vec<DownloadAction>) =
+        match download.state {
+            DownloadState::Missing { partial: 0 } => (
+                format!("{}, {}", download.label, size_text(download.size)),
+                None,
+                vec![DownloadAction::Start],
             ),
-            fraction(partial, download.size),
-            Some(DownloadAction::Start),
-        ),
-        DownloadState::Connecting => (
-            "Connecting…".to_owned(),
-            Some(0.0),
-            Some(DownloadAction::Cancel),
-        ),
-        DownloadState::Downloading { done, total, rate } => {
-            let speed = match rate {
-                Some(rate) if rate > 0.0 => format!(
-                    " · {:.1} MB/s · {}",
-                    rate / 1_000_000.0,
-                    time_left(total.saturating_sub(done) as f64 / rate)
-                ),
-                _ => String::new(),
-            };
-            (
+            DownloadState::Missing { partial } => (
                 format!(
-                    "Downloading {} of {}{speed}",
+                    "{}: {} of {} downloaded; Download resumes",
+                    download.label,
+                    size_text(partial),
+                    size_text(download.size)
+                ),
+                fraction(partial, download.size),
+                vec![DownloadAction::Start],
+            ),
+            DownloadState::Connecting => (
+                "Connecting…".to_owned(),
+                Some(0.0),
+                vec![DownloadAction::Cancel],
+            ),
+            DownloadState::Downloading { done, total, rate } => {
+                let speed = match rate {
+                    Some(rate) if rate > 0.0 => format!(
+                        " · {:.1} MB/s · {}",
+                        rate / 1_000_000.0,
+                        time_left(total.saturating_sub(done) as f64 / rate)
+                    ),
+                    _ => String::new(),
+                };
+                (
+                    format!(
+                        "Downloading {} of {}{speed}",
+                        size_text(done),
+                        size_text(total)
+                    ),
+                    fraction(done, total),
+                    vec![DownloadAction::Cancel],
+                )
+            }
+            DownloadState::FromPlayers { done, total, peers } => (
+                format!(
+                    "Fetching {} of {} from {} player{}",
                     size_text(done),
-                    size_text(total)
+                    size_text(total),
+                    peers,
+                    if peers == 1 { "" } else { "s" }
                 ),
                 fraction(done, total),
-                Some(DownloadAction::Cancel),
-            )
-        }
-        DownloadState::Verifying => (
-            "Checking the download…".to_owned(),
-            Some(1.0),
-            Some(DownloadAction::Cancel),
-        ),
-        DownloadState::Unpacking { done, total } => (
-            format!("Unpacking {} of {}", size_text(done), size_text(total)),
-            fraction(done, total),
-            Some(DownloadAction::Cancel),
-        ),
-        DownloadState::Installed => (
-            format!("{} is installed", download.label),
-            None,
-            Some(DownloadAction::Remove),
-        ),
-        DownloadState::Failed(_) => (
-            format!("{}, {}", download.label, size_text(download.size)),
-            None,
-            Some(DownloadAction::Start),
-        ),
+                vec![DownloadAction::Cancel],
+            ),
+            DownloadState::Verifying => (
+                "Checking the download…".to_owned(),
+                Some(1.0),
+                vec![DownloadAction::Cancel],
+            ),
+            DownloadState::Unpacking { done, total } => (
+                format!("Unpacking {} of {}", size_text(done), size_text(total)),
+                fraction(done, total),
+                vec![DownloadAction::Cancel],
+            ),
+            DownloadState::Installed => (
+                format!("{} is installed", download.label),
+                None,
+                vec![DownloadAction::Remove],
+            ),
+            DownloadState::Failed(_) => (
+                format!("{}, {}", download.label, size_text(download.size)),
+                None,
+                vec![DownloadAction::Start],
+            ),
+        };
+    if download.from_players
+        && matches!(
+            download.state,
+            DownloadState::Missing { .. } | DownloadState::Failed(_)
+        )
+    {
+        actions.push(DownloadAction::FromPlayers);
     }
+    (status, fraction, actions)
 }
 
 /// The button text for an action.
 pub fn action_text(action: DownloadAction) -> &'static str {
     match action {
         DownloadAction::Start => "Download",
+        DownloadAction::FromPlayers => "From other players",
         DownloadAction::Cancel => "Cancel",
         DownloadAction::Remove => "Remove",
     }
 }
 
-/// Draws the row; the action pressed this frame, if any. Download is the
-/// primary button; Cancel and Remove are outline buttons.
-pub fn download_row(ui: &mut Ui, download: &Download<'_>) -> Option<DownloadAction> {
+/// Draws the row; the actions pressed this frame, in press order.
+/// Download is the primary button; Cancel, Remove and From other
+/// players are outline buttons, so the player always sees both ways
+/// of getting the pack — the site's, and the swarm's.
+pub fn download_row(ui: &mut Ui, download: &Download<'_>) -> Vec<DownloadAction> {
     let (status, fraction, offered) = describe(download);
-    let mut pressed = None;
+    let mut pressed = Vec::new();
     ui.vertical(|ui| {
         if let Some(fraction) = fraction {
             widgets::progress_bar(ui, fraction);
@@ -237,23 +279,43 @@ pub fn download_row(ui: &mut Ui, download: &Download<'_>) -> Option<DownloadActi
         }
         ui.horizontal(|ui| {
             widgets::note(ui, &status);
-            if let Some(action) = offered {
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                for action in offered {
                     let response = match action {
                         DownloadAction::Start => widgets::primary_button(ui, action_text(action)),
                         _ => widgets::outline_button(ui, action_text(action)),
                     };
                     if response.clicked() {
-                        pressed = Some(action);
+                        pressed.push(action);
                     }
-                });
-            }
+                    ui.add_space(8.0);
+                }
+            });
         });
         if let DownloadState::Failed(message) = download.state {
             widgets::error_note(ui, message);
         }
     });
     pressed
+}
+
+/// Draws the sharing toggle for what this row installed: the label,
+/// the plain-language status while it runs, and why it cannot be on
+/// when the engine is unavailable. Returns the toggle's response (its
+/// `.changed()` says the player flipped it); the status line is a
+/// label, so it is announced.
+pub fn seed_row(
+    ui: &mut Ui,
+    on: &mut bool,
+    label: &str,
+    status: Option<&str>,
+    disabled: Option<&str>,
+) -> eframe::egui::Response {
+    let response = widgets::toggle(ui, on, label, disabled);
+    if let Some(status) = status {
+        widgets::note(ui, status);
+    }
+    response
 }
 
 #[cfg(test)]
@@ -270,6 +332,7 @@ mod tests {
             label: "HD pack",
             size: 326 * MB,
             state,
+            from_players: false,
         }
     }
 
@@ -325,16 +388,16 @@ mod tests {
     }
 
     #[test]
-    fn each_state_says_where_it_is_and_offers_one_action() {
+    fn each_state_says_where_it_is_and_offers_its_actions() {
         let missing = describe(&row(DownloadState::Missing { partial: 0 }));
         assert_eq!(
             missing,
-            ("HD pack, 326 MB".into(), None, Some(DownloadAction::Start))
+            ("HD pack, 326 MB".into(), None, vec![DownloadAction::Start])
         );
         let (text, fraction, action) = describe(&row(DownloadState::Missing { partial: 163 * MB }));
         assert!(text.contains("163 MB of 326 MB"), "{text}");
         assert_eq!(fraction, Some(0.5));
-        assert_eq!(action, Some(DownloadAction::Start));
+        assert_eq!(action, vec![DownloadAction::Start]);
         let (text, fraction, action) = describe(&row(DownloadState::Downloading {
             done: 100 * MB,
             total: 400 * MB,
@@ -345,7 +408,15 @@ mod tests {
             "Downloading 100 MB of 400 MB · 2.0 MB/s · about 3 min left"
         );
         assert_eq!(fraction, Some(0.25));
-        assert_eq!(action, Some(DownloadAction::Cancel));
+        assert_eq!(action, vec![DownloadAction::Cancel]);
+        let (text, fraction, action) = describe(&row(DownloadState::FromPlayers {
+            done: 163 * MB,
+            total: 326 * MB,
+            peers: 3,
+        }));
+        assert_eq!(text, "Fetching 163 MB of 326 MB from 3 players");
+        assert_eq!(fraction, Some(0.5));
+        assert_eq!(action, vec![DownloadAction::Cancel]);
         assert_eq!(
             describe(&row(DownloadState::Unpacking {
                 done: 1_400 * MB,
@@ -356,13 +427,21 @@ mod tests {
         );
         assert_eq!(
             describe(&row(DownloadState::Installed)).2,
-            Some(DownloadAction::Remove)
+            vec![DownloadAction::Remove]
         );
         assert_eq!(
             describe(&row(DownloadState::Failed("no network"))).2,
-            Some(DownloadAction::Start)
+            vec![DownloadAction::Start]
         );
         assert!(DownloadState::Verifying.running());
+        assert!(
+            DownloadState::FromPlayers {
+                done: 0,
+                total: 1,
+                peers: 0
+            }
+            .running()
+        );
         assert!(!DownloadState::Installed.running());
         assert_eq!(time_left(30.0), "under a minute left");
         assert_eq!(time_left(121.0), "about 3 min left");
@@ -371,6 +450,46 @@ mod tests {
             describe(&row(DownloadState::Unpacking { done: 0, total: 0 })).1,
             Some(0.0)
         );
+    }
+
+    #[test]
+    fn a_pinned_torrent_adds_the_peer_button_next_to_download() {
+        let with_peers = |state| Download {
+            from_players: true,
+            ..row(state)
+        };
+        let (_, _, actions) = describe(&with_peers(DownloadState::Missing { partial: 0 }));
+        assert_eq!(
+            actions,
+            vec![DownloadAction::Start, DownloadAction::FromPlayers]
+        );
+        // A dead primary source does not hide the swarm.
+        let (_, _, actions) = describe(&with_peers(DownloadState::Failed("404")));
+        assert_eq!(
+            actions,
+            vec![DownloadAction::Start, DownloadAction::FromPlayers]
+        );
+        // While anything runs, or when it is installed, only the one
+        // action the state offers.
+        for state in [
+            DownloadState::Downloading {
+                done: 1,
+                total: 2,
+                rate: None,
+            },
+            DownloadState::FromPlayers {
+                done: 1,
+                total: 2,
+                peers: 1,
+            },
+            DownloadState::Installed,
+        ] {
+            let (_, _, actions) = describe(&with_peers(state));
+            assert!(
+                !actions.contains(&DownloadAction::FromPlayers),
+                "{actions:?}"
+            );
+        }
     }
 
     struct Job {
@@ -389,9 +508,7 @@ mod tests {
             "installed" => DownloadState::Installed,
             _ => DownloadState::Failed("The server answered 404"),
         };
-        if let Some(action) = download_row(ui, &row(state)) {
-            job.pressed.push(action);
-        }
+        job.pressed.extend(download_row(ui, &row(state)));
     }
 
     fn open(state: &'static str) -> testing::Harness<'static, Job> {
@@ -437,6 +554,64 @@ mod tests {
         assert!(
             ui.query_by_role_and_label(Role::Button, "Download")
                 .is_some()
+        );
+    }
+
+    #[derive(Default)]
+    struct Sharing {
+        on: bool,
+        seen: Vec<String>,
+    }
+
+    #[test]
+    fn the_sharing_row_toggles_and_speaks_plainly() {
+        let mut ui = testing::harness(
+            &Palette::default(),
+            &Metrics::DEFAULT,
+            Sharing::default(),
+            |ui, seen: &mut Sharing| {
+                let status = (seen.on).then_some("Sharing with 3 players (1.2 GB sent)");
+                let response = seed_row(
+                    ui,
+                    &mut seen.on,
+                    "Share this pack with other players",
+                    status,
+                    None,
+                );
+                if response.changed() {
+                    seen.seen.push("changed".into());
+                }
+            },
+        );
+        // Off, no status yet.
+        ui.get_by_role_and_label(Role::Switch, "Share this pack with other players")
+            .click();
+        ui.run();
+        assert!(ui.state().on);
+        assert!(
+            ui.query_by_label_contains("Sharing with 3 players")
+                .is_some()
+        );
+        // The disabled row says why, and shows no status.
+        let ui = testing::harness(
+            &Palette::default(),
+            &Metrics::DEFAULT,
+            Sharing::default(),
+            |ui, seen: &mut Sharing| {
+                seed_row(
+                    ui,
+                    &mut seen.on,
+                    "Share this pack with other players",
+                    None,
+                    Some("the sharing engine could not start"),
+                );
+            },
+        );
+        let toggle = ui.get_by_role_and_label(Role::Switch, "Share this pack with other players");
+        assert!(crate::testing::disabled(&toggle));
+        assert_eq!(
+            crate::testing::description(&toggle).as_deref(),
+            Some("the sharing engine could not start")
         );
     }
 }

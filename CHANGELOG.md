@@ -9,6 +9,27 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+- `rea-launcher::sources`: the curated "Get the game" links a launcher
+  records (label, url, note), validated (https, no credentials) and
+  printed for `--get-game`; `rea_launcher_ui::sources::row` draws them
+  as link buttons. New `launcher-check` rule `get-game`: a launcher
+  that shows the player no sources is an error from `v0.20.0` on (a
+  warning until then; waivable, as for arcade dumps, when there is
+  nothing legitimate to link).
+- `rea-launcher-torrent` (new crate, opt-in): BitTorrent over
+  [librqbit](https://github.com/ikatson/rqbit) — pinned `.torrent`
+  files (`Torrent`, `create`), a `Swarm` engine tied to the launcher's
+  lifetime, and the headless `rea-seed` seeder. The window's download
+  row gains a "From other players" button and peer-fetch states, and a
+  sharing toggle row (`rea_launcher_ui::download`), all as plain data
+  so `rea-launcher-ui` still compiles without the engine. librqbit is
+  built without TLS (pin `udp://`/`http://` trackers only). A launcher
+  that adopts the crate copies `.cargo/audit.toml` (three advisory
+  ignores, reasons inside) next to its own `deny.toml`, and its game
+  data on the swarm is a recorded owner decision per game (the DRM
+  exception pattern). See docs/playbooks/community-components.md, "The
+  swarm".
+
 ## [0.19.0] - 2026-12-22
 
 ### Migration
