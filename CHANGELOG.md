@@ -2328,7 +2328,8 @@ and OutRun 2006, each piece the reviewed best version across them
   `upstream-watch.yml`; `scripts/sdk-sync` to vendor and drift-check the
   shell and packaging files; `templates/deny.toml`.
 
-[Unreleased]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.17.0...v0.17.1
