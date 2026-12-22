@@ -224,7 +224,7 @@ fn play_tab(ui: &mut egui::Ui, w: &mut Window) {
     // pages (`sources::SOURCES`, checked link by link by the owner).
     if matches!(w.check, Check::Empty) {
         ui.add_space(6.0);
-        let _ = rea_launcher_ui::sources::row(ui, @CRATE_SNAKE@::sources::SOURCES);
+        let _ = rea_launcher_ui::sources::row(ui, crate::sources::SOURCES);
     }
     ui.add_space(12.0);
 

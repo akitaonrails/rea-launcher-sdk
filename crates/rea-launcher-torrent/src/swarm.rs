@@ -452,8 +452,23 @@ mod tests {
 
         fetcher.stop();
         seeder.stop();
-        std::fs::remove_dir_all(&payload).unwrap();
-        std::fs::remove_dir_all(&fetched).unwrap();
+        cleanup(&payload);
+        cleanup(&fetched);
+    }
+
+    /// Test cleanup that a Windows filesystem can satisfy: a handle the
+    /// engine is still releasing makes `remove_dir_all` fail with
+    /// "directory is not empty" for a moment (or, rarely, leave the
+    /// folder behind entirely). Tests assert on behaviour, never on
+    /// their own scratch files being removable: retry briefly, then
+    /// leave the temp folder to the OS.
+    fn cleanup(path: &std::path::Path) {
+        for _ in 0..40 {
+            if std::fs::remove_dir_all(path).is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]
@@ -484,7 +499,7 @@ mod tests {
         // After stop the handle still answers (the engine is gone, the
         // data is not), and dropping it does not hang.
         drop(swarm);
-        std::fs::remove_dir_all(&payload).unwrap();
+        cleanup(&payload);
     }
 
     #[test]
