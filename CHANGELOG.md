@@ -34,8 +34,11 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   --bin rea-seed`) beside the launcher when the package carries a
   torrent; and record game data on the swarm as a dated owner decision
   (the DRM-exception pattern: `AGENTS.md`, `RESEARCH.md`, the waiver
-  line). Verify: host tests plus `sdk/scripts/wine-test` cover the swarm
-  on loopback; `packaging` smoke tests see the new files in the
+  line). Draw the two buttons with `download_row_with` and the sharing
+  setting with `seed_row`; nothing else in your window has to change —
+  a launcher that keeps `download_row` compiles and behaves as before.
+  Verify: host tests plus `sdk/scripts/wine-test` cover the swarm on
+  loopback; the packaging smoke tests see the new files in the
   allowlist.
 
 - `rea-launcher::sources`: the curated "Get the game" links a launcher
@@ -47,11 +50,11 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
   files (`Torrent`, `create`), a `Swarm` engine tied to the launcher's
   lifetime, and the headless `rea-seed` seeder (also
   `--create-torrent`, the packaging-time pin builder). The window's
-  download row gains a "From other players" button and peer-fetch
-  states, and a sharing toggle row (`rea_launcher_ui::download`), all
-  as plain data so `rea-launcher-ui` still compiles without the engine.
-  librqbit is built without TLS. See
-  docs/playbooks/community-components.md, "The swarm".
+  download kit gains `download_row_with` (Download beside "From other
+  players", returning `RowAction`), `DownloadState::FromPlayers` and the
+  sharing row (`seed_row`) — all additive, so a launcher with one source
+  keeps calling `download_row` untouched. librqbit is built without TLS.
+  See docs/playbooks/community-components.md, "The swarm".
 - `rea-seed` creates torrents from the command line for packaging; the
   swarm suite runs under Wine on the i686 Windows target.
 - The scaffold (`scripts/new-launcher`) now ships the sources pattern: a

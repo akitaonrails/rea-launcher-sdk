@@ -13,14 +13,21 @@
 //!     label: "HD texture pack",
 //!     size: 326_000_000,
 //!     state: DownloadState::Downloading { done: 120_000_000, total: 326_000_000, rate: Some(8e6) },
-//!     from_players: false,
 //! };
-//! match download::download_row(ui, &row).as_slice() {
-//!     [DownloadAction::Start] => { /* spawn the job */ }
-//!     [DownloadAction::Start, DownloadAction::FromPlayers] => { /* the pinned torrent exists */ }
-//!     [DownloadAction::Cancel] => { /* job.cancel() */ }
-//!     [DownloadAction::Remove] => { /* delete the installed copy */ }
-//!     _ => {}
+//! match download::download_row(ui, &row) {
+//!     Some(DownloadAction::Start) => { /* spawn the job */ }
+//!     Some(DownloadAction::Cancel) => { /* job.cancel() */ }
+//!     Some(DownloadAction::Remove) => { /* delete the installed copy */ }
+//!     None => {}
+//! }
+//!
+//! // A launcher that also pins a torrent (`from_players: true`) draws the
+//! // second button with `download_row_with`, and handles `RowAction`.
+//! for action in download::download_row_with(ui, &row, true) {
+//!     match action {
+//!         download::RowAction::Main(_) => { /* as above */ }
+//!         download::RowAction::FromPlayers => { /* fetch from the swarm */ }
+//!     }
 //! }
 //! # }
 //! ```
@@ -130,9 +137,6 @@ pub struct Download<'a> {
     /// Download size in bytes.
     pub size: u64,
     pub state: DownloadState<'a>,
-    /// The pinned torrent exists: the row also offers fetching from
-    /// other players, next to the primary source's Download.
-    pub from_players: bool,
 }
 
 /// What the player pressed.
@@ -140,11 +144,25 @@ pub struct Download<'a> {
 pub enum DownloadAction {
     /// Download (or resume, or retry) from the primary source.
     Start,
-    /// Get it from other players (the pinned torrent).
-    FromPlayers,
     Cancel,
     Remove,
 }
+
+/// What the player pressed in the two-button row
+/// ([`download_row_with`]): the primary source's action, or the pinned
+/// swarm. Kept apart from [`DownloadAction`] so adopting the swarm never
+/// breaks a launcher whose row has one source and matches that enum
+/// exhaustively.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowAction {
+    /// The row's usual button (Download, Cancel, Remove).
+    Main(DownloadAction),
+    /// Get it from other players (the pinned torrent).
+    FromPlayers,
+}
+
+/// The second button's text.
+pub const FROM_PLAYERS: &str = "From other players";
 
 /// `bytes` as `326 MB` or `1.4 GB`.
 pub fn size_text(bytes: u64) -> String {
@@ -165,18 +183,32 @@ pub fn time_left(seconds: f64) -> String {
 }
 
 /// The status line, the bar's fraction (`None`: no bar) and the
-/// buttons offered, for a state. The primary source's button comes
-/// first; "From other players" is offered beside Download (never
-/// instead of it) when the pinned torrent exists and nothing is
-/// running.
-pub fn describe(download: &Download<'_>) -> (String, Option<f32>, Vec<DownloadAction>) {
+/// single button offered — the row as a launcher with one source uses
+/// it. `describe_with` adds the swarm's button.
+pub fn describe(download: &Download<'_>) -> (String, Option<f32>, Option<DownloadAction>) {
+    let (status, fraction, actions) = describe_with(download, false);
+    (
+        status,
+        fraction,
+        actions.first().map(|action| action.main()),
+    )
+}
+
+/// The status line, the bar's fraction and the buttons offered, for a
+/// state. The primary source's button comes first; "From other players"
+/// is offered beside Download (never instead of it) when the pinned
+/// torrent exists and nothing is running.
+pub fn describe_with(
+    download: &Download<'_>,
+    from_players: bool,
+) -> (String, Option<f32>, Vec<RowAction>) {
     let fraction = |done: u64, total: u64| Some((done as f64 / total.max(1) as f64) as f32);
-    let (status, fraction, mut actions): (String, Option<f32>, Vec<DownloadAction>) =
+    let (status, fraction, mut actions): (String, Option<f32>, Vec<RowAction>) =
         match download.state {
             DownloadState::Missing { partial: 0 } => (
                 format!("{}, {}", download.label, size_text(download.size)),
                 None,
-                vec![DownloadAction::Start],
+                vec![RowAction::Main(DownloadAction::Start)],
             ),
             DownloadState::Missing { partial } => (
                 format!(
@@ -186,12 +218,12 @@ pub fn describe(download: &Download<'_>) -> (String, Option<f32>, Vec<DownloadAc
                     size_text(download.size)
                 ),
                 fraction(partial, download.size),
-                vec![DownloadAction::Start],
+                vec![RowAction::Main(DownloadAction::Start)],
             ),
             DownloadState::Connecting => (
                 "Connecting…".to_owned(),
                 Some(0.0),
-                vec![DownloadAction::Cancel],
+                vec![RowAction::Main(DownloadAction::Cancel)],
             ),
             DownloadState::Downloading { done, total, rate } => {
                 let speed = match rate {
@@ -209,7 +241,7 @@ pub fn describe(download: &Download<'_>) -> (String, Option<f32>, Vec<DownloadAc
                         size_text(total)
                     ),
                     fraction(done, total),
-                    vec![DownloadAction::Cancel],
+                    vec![RowAction::Main(DownloadAction::Cancel)],
                 )
             }
             DownloadState::FromPlayers { done, total, peers } => (
@@ -221,56 +253,80 @@ pub fn describe(download: &Download<'_>) -> (String, Option<f32>, Vec<DownloadAc
                     if peers == 1 { "" } else { "s" }
                 ),
                 fraction(done, total),
-                vec![DownloadAction::Cancel],
+                vec![RowAction::Main(DownloadAction::Cancel)],
             ),
             DownloadState::Verifying => (
                 "Checking the download…".to_owned(),
                 Some(1.0),
-                vec![DownloadAction::Cancel],
+                vec![RowAction::Main(DownloadAction::Cancel)],
             ),
             DownloadState::Unpacking { done, total } => (
                 format!("Unpacking {} of {}", size_text(done), size_text(total)),
                 fraction(done, total),
-                vec![DownloadAction::Cancel],
+                vec![RowAction::Main(DownloadAction::Cancel)],
             ),
             DownloadState::Installed => (
                 format!("{} is installed", download.label),
                 None,
-                vec![DownloadAction::Remove],
+                vec![RowAction::Main(DownloadAction::Remove)],
             ),
             DownloadState::Failed(_) => (
                 format!("{}, {}", download.label, size_text(download.size)),
                 None,
-                vec![DownloadAction::Start],
+                vec![RowAction::Main(DownloadAction::Start)],
             ),
         };
-    if download.from_players
+    if from_players
         && matches!(
             download.state,
             DownloadState::Missing { .. } | DownloadState::Failed(_)
         )
     {
-        actions.push(DownloadAction::FromPlayers);
+        actions.push(RowAction::FromPlayers);
     }
     (status, fraction, actions)
+}
+
+impl RowAction {
+    /// The [`DownloadAction`] this row action presses, when it is the
+    /// row's own button.
+    pub fn main(self) -> DownloadAction {
+        match self {
+            RowAction::Main(action) => action,
+            RowAction::FromPlayers => DownloadAction::Start,
+        }
+    }
 }
 
 /// The button text for an action.
 pub fn action_text(action: DownloadAction) -> &'static str {
     match action {
         DownloadAction::Start => "Download",
-        DownloadAction::FromPlayers => "From other players",
         DownloadAction::Cancel => "Cancel",
         DownloadAction::Remove => "Remove",
     }
 }
 
-/// Draws the row; the actions pressed this frame, in press order.
-/// Download is the primary button; Cancel, Remove and From other
-/// players are outline buttons, so the player always sees both ways
-/// of getting the pack — the site's, and the swarm's.
-pub fn download_row(ui: &mut Ui, download: &Download<'_>) -> Vec<DownloadAction> {
-    let (status, fraction, offered) = describe(download);
+/// Draws the row; the action pressed this frame, if any. Download is the
+/// primary button; Cancel and Remove are outline buttons. A launcher with
+/// one source only needs this one.
+pub fn download_row(ui: &mut Ui, download: &Download<'_>) -> Option<DownloadAction> {
+    download_row_with(ui, download, false)
+        .first()
+        .map(|action| action.main())
+}
+
+/// [`download_row`] with the pinned swarm: when `from_players`, the row
+/// also offers "From other players" beside Download — never instead of
+/// it — so the player always sees both ways of getting the pack, the
+/// site's and the swarm's. Returns the actions pressed this frame, in
+/// press order.
+pub fn download_row_with(
+    ui: &mut Ui,
+    download: &Download<'_>,
+    from_players: bool,
+) -> Vec<RowAction> {
+    let (status, fraction, offered) = describe_with(download, from_players);
     let mut pressed = Vec::new();
     ui.vertical(|ui| {
         if let Some(fraction) = fraction {
@@ -282,8 +338,11 @@ pub fn download_row(ui: &mut Ui, download: &Download<'_>) -> Vec<DownloadAction>
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 for action in offered {
                     let response = match action {
-                        DownloadAction::Start => widgets::primary_button(ui, action_text(action)),
-                        _ => widgets::outline_button(ui, action_text(action)),
+                        RowAction::Main(DownloadAction::Start) => {
+                            widgets::primary_button(ui, action_text(action.main()))
+                        }
+                        RowAction::Main(other) => widgets::outline_button(ui, action_text(other)),
+                        RowAction::FromPlayers => widgets::outline_button(ui, FROM_PLAYERS),
                     };
                     if response.clicked() {
                         pressed.push(action);
@@ -332,7 +391,6 @@ mod tests {
             label: "HD pack",
             size: 326 * MB,
             state,
-            from_players: false,
         }
     }
 
@@ -392,12 +450,12 @@ mod tests {
         let missing = describe(&row(DownloadState::Missing { partial: 0 }));
         assert_eq!(
             missing,
-            ("HD pack, 326 MB".into(), None, vec![DownloadAction::Start])
+            ("HD pack, 326 MB".into(), None, Some(DownloadAction::Start))
         );
         let (text, fraction, action) = describe(&row(DownloadState::Missing { partial: 163 * MB }));
         assert!(text.contains("163 MB of 326 MB"), "{text}");
         assert_eq!(fraction, Some(0.5));
-        assert_eq!(action, vec![DownloadAction::Start]);
+        assert_eq!(action, Some(DownloadAction::Start));
         let (text, fraction, action) = describe(&row(DownloadState::Downloading {
             done: 100 * MB,
             total: 400 * MB,
@@ -408,7 +466,7 @@ mod tests {
             "Downloading 100 MB of 400 MB · 2.0 MB/s · about 3 min left"
         );
         assert_eq!(fraction, Some(0.25));
-        assert_eq!(action, vec![DownloadAction::Cancel]);
+        assert_eq!(action, Some(DownloadAction::Cancel));
         let (text, fraction, action) = describe(&row(DownloadState::FromPlayers {
             done: 163 * MB,
             total: 326 * MB,
@@ -416,7 +474,7 @@ mod tests {
         }));
         assert_eq!(text, "Fetching 163 MB of 326 MB from 3 players");
         assert_eq!(fraction, Some(0.5));
-        assert_eq!(action, vec![DownloadAction::Cancel]);
+        assert_eq!(action, Some(DownloadAction::Cancel));
         assert_eq!(
             describe(&row(DownloadState::Unpacking {
                 done: 1_400 * MB,
@@ -427,11 +485,11 @@ mod tests {
         );
         assert_eq!(
             describe(&row(DownloadState::Installed)).2,
-            vec![DownloadAction::Remove]
+            Some(DownloadAction::Remove)
         );
         assert_eq!(
             describe(&row(DownloadState::Failed("no network"))).2,
-            vec![DownloadAction::Start]
+            Some(DownloadAction::Start)
         );
         assert!(DownloadState::Verifying.running());
         assert!(
@@ -454,20 +512,22 @@ mod tests {
 
     #[test]
     fn a_pinned_torrent_adds_the_peer_button_next_to_download() {
-        let with_peers = |state| Download {
-            from_players: true,
-            ..row(state)
-        };
-        let (_, _, actions) = describe(&with_peers(DownloadState::Missing { partial: 0 }));
+        let (_, _, actions) = describe_with(&row(DownloadState::Missing { partial: 0 }), true);
         assert_eq!(
             actions,
-            vec![DownloadAction::Start, DownloadAction::FromPlayers]
+            vec![
+                RowAction::Main(DownloadAction::Start),
+                RowAction::FromPlayers
+            ]
         );
         // A dead primary source does not hide the swarm.
-        let (_, _, actions) = describe(&with_peers(DownloadState::Failed("404")));
+        let (_, _, actions) = describe_with(&row(DownloadState::Failed("404")), true);
         assert_eq!(
             actions,
-            vec![DownloadAction::Start, DownloadAction::FromPlayers]
+            vec![
+                RowAction::Main(DownloadAction::Start),
+                RowAction::FromPlayers
+            ]
         );
         // While anything runs, or when it is installed, only the one
         // action the state offers.
@@ -484,12 +544,14 @@ mod tests {
             },
             DownloadState::Installed,
         ] {
-            let (_, _, actions) = describe(&with_peers(state));
-            assert!(
-                !actions.contains(&DownloadAction::FromPlayers),
-                "{actions:?}"
-            );
+            let (_, _, actions) = describe_with(&row(state), true);
+            assert!(!actions.contains(&RowAction::FromPlayers), "{actions:?}");
         }
+        // Without a pin, the same row describes as it always did.
+        assert_eq!(
+            describe(&row(DownloadState::Missing { partial: 0 })).2,
+            Some(DownloadAction::Start)
+        );
     }
 
     struct Job {
