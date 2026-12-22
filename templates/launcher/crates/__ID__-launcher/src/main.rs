@@ -24,7 +24,7 @@ mod app {
 
     use @CRATE_SNAKE@::cli::{self, Invocation, Mode};
     use @CRATE_SNAKE@::config;
-    use @CRATE_SNAKE@::{runtime, ui};
+    use @CRATE_SNAKE@::{runtime, sources, ui};
     use rea_launcher::log::Log;
     use rea_launcher::{cfg, fsx};
     use rea_launcher_win32::instance::{self, SecondStart, Window};
@@ -141,6 +141,12 @@ mod app {
     fn run_mode(out: &Out, invocation: Invocation) -> Result<i32, String> {
         if invocation.mode == Mode::Help {
             out.say(&config::usage());
+            return Ok(cli::OK);
+        }
+        if invocation.mode == Mode::GetGame {
+            // Where the game comes from, for the player at a terminal
+            // (the window's Play tab shows the same links).
+            out.say(&rea_launcher::sources::printed("@GAME@", sources::SOURCES));
             return Ok(cli::OK);
         }
         let mut instance = match single_instance(out, &invocation) {

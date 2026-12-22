@@ -9,26 +9,55 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-22
+
+### Migration
+
+- **Every launcher: declare where the game comes from (new
+  `launcher-check` rule `get-game`).** Who: all launchers. Why: a player
+  without the game searches its name and lands on malware; the launcher
+  is the one place that knows the legitimate sources. The rule is an
+  error on this version, a warning on older ones. Do: record the
+  owner-checked sources as a `&[rea_launcher::sources::Source]` table
+  (label, url, note), draw them with `rea_launcher_ui::sources::row`
+  where a copy-less player looks (the Play tab's "no game found" state),
+  and print them from a `--get-game` action flag — or, when there is
+  nothing legitimate to link (arcade dumps), waive it with a reason in
+  `.rea-check-waivers`. Verify: `sdk/scripts/launcher-check` passes
+  clean; a window test finds the link buttons.
+- **Launchers that adopt `rea-launcher-torrent`** (the BitTorrent
+  fallback and sharing): copy the SDK's `.cargo/audit.toml` next to your
+  `deny.toml` (three advisory ignores, reasons inside) or your
+  `cargo audit`/`cargo deny` checks fail; pin only `udp://` or `http://`
+  announce URLs in the `.torrent` (the engine is built without TLS);
+  bundle `rea-seed` (build it with `cargo build -p rea-launcher-torrent
+  --bin rea-seed`) beside the launcher when the package carries a
+  torrent; and record game data on the swarm as a dated owner decision
+  (the DRM-exception pattern: `AGENTS.md`, `RESEARCH.md`, the waiver
+  line). Verify: host tests plus `sdk/scripts/wine-test` cover the swarm
+  on loopback; `packaging` smoke tests see the new files in the
+  allowlist.
+
 - `rea-launcher::sources`: the curated "Get the game" links a launcher
   records (label, url, note), validated (https, no credentials) and
   printed for `--get-game`; `rea_launcher_ui::sources::row` draws them
-  as link buttons. New `launcher-check` rule `get-game`: a launcher
-  that shows the player no sources is an error from `v0.20.0` on (a
-  warning until then; waivable, as for arcade dumps, when there is
-  nothing legitimate to link).
+  as link buttons.
 - `rea-launcher-torrent` (new crate, opt-in): BitTorrent over
   [librqbit](https://github.com/ikatson/rqbit) — pinned `.torrent`
   files (`Torrent`, `create`), a `Swarm` engine tied to the launcher's
-  lifetime, and the headless `rea-seed` seeder. The window's download
-  row gains a "From other players" button and peer-fetch states, and a
-  sharing toggle row (`rea_launcher_ui::download`), all as plain data
-  so `rea-launcher-ui` still compiles without the engine. librqbit is
-  built without TLS (pin `udp://`/`http://` trackers only). A launcher
-  that adopts the crate copies `.cargo/audit.toml` (three advisory
-  ignores, reasons inside) next to its own `deny.toml`, and its game
-  data on the swarm is a recorded owner decision per game (the DRM
-  exception pattern). See docs/playbooks/community-components.md, "The
-  swarm".
+  lifetime, and the headless `rea-seed` seeder (also
+  `--create-torrent`, the packaging-time pin builder). The window's
+  download row gains a "From other players" button and peer-fetch
+  states, and a sharing toggle row (`rea_launcher_ui::download`), all
+  as plain data so `rea-launcher-ui` still compiles without the engine.
+  librqbit is built without TLS. See
+  docs/playbooks/community-components.md, "The swarm".
+- `rea-seed` creates torrents from the command line for packaging; the
+  swarm suite runs under Wine on the i686 Windows target.
+- The scaffold (`scripts/new-launcher`) now ships the sources pattern: a
+  `src/sources.rs` placeholder for the owner to fill in, the Play tab's
+  row when no game is found, and `--get-game` — so a new launcher passes
+  `launcher-check`'s `get-game` rule from its first commit.
 
 ## [0.19.0] - 2026-12-22
 
@@ -2350,6 +2379,7 @@ and OutRun 2006, each piece the reviewed best version across them
   shell and packaging files; `templates/deny.toml`.
 
 [Unreleased]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.19.0...HEAD
+[0.20.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/akitaonrails/rea-launcher-sdk/compare/v0.17.1...v0.18.0

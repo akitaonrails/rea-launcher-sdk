@@ -8,6 +8,8 @@
 //! - [`cli`]: what a command line asks for, and the `--check` report.
 //! - [`form`]: the settings window's state as `launcher.cfg` text.
 //! - [`runtime`]: the private runtime copy of the game folder.
+//! - [`sources`]: where the game legitimately comes from (the window's
+//!   "Get the game from" row and `--get-game`).
 //! - `palette`, `ui`: the settings window (Windows, and the host's tests).
 
 /// The settings window's title. It must differ from the game's own window
@@ -24,6 +26,7 @@ pub mod config;
 pub mod edition;
 pub mod form;
 pub mod runtime;
+pub mod sources;
 
 #[cfg(any(windows, test))]
 pub mod palette;

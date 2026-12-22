@@ -219,6 +219,13 @@ fn play_tab(ui: &mut egui::Ui, w: &mut Window) {
         Check::Problem(problem) => (problem.clone(), ERROR),
     };
     ui.add(egui::Label::new(RichText::new(note).font(body(13.0)).color(color)).selectable(true));
+    // No game yet: the one thing this player needs next is a safe place
+    // to get one, not a search engine. The buttons open the curated
+    // pages (`sources::SOURCES`, checked link by link by the owner).
+    if matches!(w.check, Check::Empty) {
+        ui.add_space(6.0);
+        let _ = rea_launcher_ui::sources::row(ui, @CRATE_SNAKE@::sources::SOURCES);
+    }
     ui.add_space(12.0);
 
     widgets::heading(ui, row("look").label);

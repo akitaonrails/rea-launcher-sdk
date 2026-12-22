@@ -30,6 +30,8 @@ pub enum Mode {
     Window { settings_only: bool },
     /// `--check`: identify the game folder and report, never launch.
     Check,
+    /// `--get-game`: print the curated places the game comes from.
+    GetGame,
     /// `--no-window`, or any option flag: play with the saved settings and
     /// the flags on top.
     Play,
@@ -58,7 +60,7 @@ impl Invocation {
     /// The family flags of this run, for the SDK's audience rule.
     pub fn run(&self) -> Run {
         Run {
-            command: matches!(self.mode, Mode::Help | Mode::Check),
+            command: matches!(self.mode, Mode::Help | Mode::Check | Mode::GetGame),
             no_window: self.no_window,
             settings_only: self.mode == (Mode::Window { settings_only: true }),
             linux: self.linux,
@@ -73,10 +75,11 @@ impl Invocation {
         Audience::of(self.run(), wine)
     }
 
-    /// Whether the run does work without the window (`--check`): a second
-    /// start then never brings the open window forward and exits non-zero.
+    /// Whether the run does work without the window (`--check`,
+    /// `--get-game`): a second start then never brings the open window
+    /// forward and exits non-zero.
     pub fn is_action(&self) -> bool {
-        self.mode == Mode::Check
+        matches!(self.mode, Mode::Check | Mode::GetGame)
     }
 }
 
@@ -104,6 +107,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, Strin
     let options = flags != Settings::default();
     let mode = if has("--check") {
         Mode::Check
+    } else if has("--get-game") {
+        Mode::GetGame
     } else if has("--settings") {
         if has("--no-window") {
             return Err("--settings and --no-window cannot be used together.".into());

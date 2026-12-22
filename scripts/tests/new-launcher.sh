@@ -57,6 +57,7 @@ crates/exr-launcher/src/lib.rs
 crates/exr-launcher/src/main.rs
 crates/exr-launcher/src/palette.rs
 crates/exr-launcher/src/runtime.rs
+crates/exr-launcher/src/sources.rs
 crates/exr-launcher/src/ui.rs
 crates/exr-launcher/tests/cli.rs
 crates/exr-launcher/tests/edition.rs
