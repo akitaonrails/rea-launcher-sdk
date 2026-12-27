@@ -162,8 +162,10 @@ jobs:
           apt_get install -y --no-install-recommends gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 lld cmake pkg-config wine wine32:i386 wine64
       - name: Install Rust (with the Windows targets)
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          # Pin 1.100.1 until Ubuntu 24.04 MinGW-w64 + LLD pairs cleanly with
+          # Rust 1.101.0's native TLS on i686-pc-windows-gnu DLLs under Wine.
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
           rustup target add i686-pc-windows-gnu x86_64-pc-windows-gnu
       - name: cargo test under Wine
         # No display: wine-test clears DISPLAY/WAYLAND_DISPLAY; nothing opens a window.
