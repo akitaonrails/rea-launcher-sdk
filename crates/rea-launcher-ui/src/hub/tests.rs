@@ -1785,3 +1785,67 @@ fn starting_a_game_from_the_pad_schedules_the_next_frame() {
     tx.send(Step::End(Ok(()))).unwrap();
     testing::wait(&mut h, "the end", |a| !a.is_running());
 }
+
+/// rea-teknoparrot-sega-series#17: when the first game in the catalog is
+/// blocked on this platform (such as a Linux-only title on Windows), the hub
+/// starts on the first non-blocked game instead of opening Settings on a
+/// blocked game whose controls are disabled.
+#[test]
+fn initial_selection_skips_a_blocked_first_game() {
+    let t = tmp("skip-blocked-first");
+    let lib = t.join("games");
+    std::fs::create_dir_all(&lib).unwrap();
+    let paths = paths_in(&t);
+    let mut backend = Fake::new(paths.clone());
+    backend.supports[0] = Support::Blocked("Linux only.");
+    let mut cfg = HubConfig::new(&FIELDS);
+    cfg.add_library(&lib);
+    cfg.save(&paths.config_file(), &FIELDS).unwrap();
+    let app = HubApp::new(spec(&t, HubLayout::DEFAULT), backend);
+    assert_eq!(app.model().selected, 1);
+}
+
+/// rea-teknoparrot-sega-series#17: clicking OK on an error overlay dismisses
+/// it even when background hub widgets sit underneath the same coordinates.
+#[test]
+fn clicking_ok_dismisses_an_error_overlay_over_the_hub_buttons() {
+    let (_t, mut h) = hub_with("dismiss-overlay", &[1]);
+    select(&mut h, 1);
+    let (tx, _stopped) = scripted(&mut h);
+    click_button(&mut h, "Play");
+    tx.send(Step::End(Err(
+        "virus or potentially unwanted software (os error 225)".into(),
+    )))
+    .unwrap();
+    testing::wait(&mut h, "error message", |a| a.message().is_some());
+    click_button(&mut h, "OK");
+    assert!(h.state().message().is_none(), "OK dismissed the error box");
+}
+
+/// Twelve settings rows (for example Sega Launcher with invert_ffb and LAN
+/// options) compact cleanly inside the 720-line canvas without overlapping
+/// the footer.
+#[test]
+fn twelve_settings_rows_fit_inside_720_lines() {
+    let (_t, mut h) = hub_with("twelve-rows", &[1]);
+    static EXTRA_ROWS: [OptionSpec; 12] = [
+        OptionSpec::new("r01", Kind::Toggle, "Row 1", "One."),
+        OptionSpec::new("r02", Kind::Toggle, "Row 2", "Two."),
+        OptionSpec::new("r03", Kind::Toggle, "Row 3", "Three."),
+        OptionSpec::new("r04", Kind::Toggle, "Row 4", "Four."),
+        OptionSpec::new("r05", Kind::Toggle, "Row 5", "Five."),
+        OptionSpec::new("r06", Kind::Toggle, "Row 6", "Six."),
+        OptionSpec::new("r07", Kind::Toggle, "Row 7", "Seven."),
+        OptionSpec::new("r08", Kind::Toggle, "Row 8", "Eight."),
+        OptionSpec::new("r09", Kind::Toggle, "Row 9", "Nine."),
+        OptionSpec::new("r10", Kind::Toggle, "Row 10", "Ten."),
+        OptionSpec::new("r11", Kind::Toggle, "Row 11", "Eleven."),
+        OptionSpec::new("r12", Kind::Toggle, "Row 12", "Twelve."),
+    ];
+    h.state_mut().rows = EXTRA_ROWS.iter().collect();
+    let keys: Vec<&'static str> = EXTRA_ROWS.iter().map(|s| s.key).collect();
+    h.state_mut().model = rea_launcher::hub::Model::new(GAMES.len(), &keys, FIELDS.len(), true);
+    open_tab(&mut h, Tab::Settings);
+    let misfits = testing::misfits(&h);
+    assert!(misfits.is_empty(), "12 rows misfits: {misfits:#?}");
+}

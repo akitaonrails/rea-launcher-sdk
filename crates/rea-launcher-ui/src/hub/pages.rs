@@ -54,10 +54,34 @@ impl<B: HubBackend> HubApp<B> {
         }
         self.draw_footer(pen, r);
         if self.running.is_some() {
-            self.draw_running(pen, r, &mut clicks);
+            egui::Area::new(pen.id("running-overlay"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(r.min)
+                .show(&ctx, |overlay_ui| {
+                    overlay_ui.set_min_size(r.size());
+                    let op = overlay_ui.painter().clone();
+                    let open = Pen {
+                        ui: overlay_ui,
+                        p: &op,
+                        t: &t,
+                    };
+                    self.draw_running(open, r, &mut clicks);
+                });
         }
         if self.message.is_some() {
-            self.draw_message(pen, r, &mut clicks);
+            egui::Area::new(pen.id("message-overlay"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(r.min)
+                .show(&ctx, |overlay_ui| {
+                    overlay_ui.set_min_size(r.size());
+                    let op = overlay_ui.painter().clone();
+                    let open = Pen {
+                        ui: overlay_ui,
+                        p: &op,
+                        t: &t,
+                    };
+                    self.draw_message(open, r, &mut clicks);
+                });
         }
         clicks
     }
@@ -520,8 +544,17 @@ impl<B: HubBackend> HubApp<B> {
         let Some((_, form)) = &self.form else {
             return;
         };
-        let row_h = self.spec.layout.row_height;
         let top = r.top() + 162.0;
+        let max_bottom = r.bottom() - 56.0;
+        let n = self.rows.len().max(1) as f32;
+        let layout = self.spec.layout;
+        let fit_h = ((max_bottom - top - 48.0) / n).floor().max(38.0);
+        let (row_h, label_top, note_top) = if top + 48.0 + n * layout.row_height <= max_bottom {
+            (layout.row_height, layout.row_label_top, layout.row_note_top)
+        } else {
+            let lt = ((fit_h - 33.0) * 0.25).clamp(2.0, layout.row_label_top);
+            (fit_h, lt, lt + 19.0)
+        };
         let left = Rect::from_min_max(
             pos2(r.left() + MARGIN, top),
             pos2(
@@ -550,6 +583,8 @@ impl<B: HubBackend> HubApp<B> {
                 spec.description,
                 &form.value(key),
                 off.as_deref(),
+                label_top,
+                note_top,
                 clicks,
             );
             if cut {
@@ -575,10 +610,11 @@ impl<B: HubBackend> HubApp<B> {
         description: &str,
         value: &str,
         off: Option<&str>,
+        label_top: f32,
+        note_top: f32,
         clicks: &mut Vec<Click>,
     ) -> bool {
         let (p, t) = (pen.p, pen.t);
-        let layout = self.spec.layout;
         let focused = self.model.focus == Focus::Item(idx);
         let note = off.unwrap_or(description);
         let resp = pen
@@ -605,7 +641,7 @@ impl<B: HubBackend> HubApp<B> {
         }
         let lx = rr.left() + 18.0;
         pen.text(
-            pos2(lx, rr.top() + layout.row_label_top),
+            pos2(lx, rr.top() + label_top),
             Align2::LEFT_TOP,
             label,
             semibold(size::LABEL),
@@ -615,7 +651,7 @@ impl<B: HubBackend> HubApp<B> {
         let note_w = rr.width() - valw - 40.0;
         let shown = pen.ellipsize(note, body(size::NOTE), note_w);
         pen.text(
-            pos2(lx, rr.top() + layout.row_note_top),
+            pos2(lx, rr.top() + note_top),
             Align2::LEFT_TOP,
             &shown,
             body(size::NOTE),

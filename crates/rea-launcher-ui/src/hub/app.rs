@@ -159,13 +159,22 @@ impl<B: HubBackend> HubApp<B> {
         let keys: Vec<&'static str> = rows.iter().map(|s| s.key).collect();
         let games = backend.games().len();
         let art = load_art(&spec, &backend);
+        let mut model = Model::new(
+            games,
+            &keys,
+            spec.fields.len(),
+            !config.libraries.is_empty(),
+        );
+        if let Some(first_supported) = (0..games).find(|&i| {
+            !matches!(
+                backend.support(i),
+                rea_launcher::catalog::Support::Blocked(_)
+            )
+        }) {
+            model.select(first_supported);
+        }
         let mut app = HubApp {
-            model: Model::new(
-                games,
-                &keys,
-                spec.fields.len(),
-                !config.libraries.is_empty(),
-            ),
+            model,
             rows,
             config,
             log,

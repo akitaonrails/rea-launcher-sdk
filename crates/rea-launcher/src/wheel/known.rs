@@ -164,7 +164,7 @@ pub const KNOWN: &[KnownWheel] = &[
     w(LOGITECH, 0xc26e, "Logitech G923 (Xbox)", 900, 4, 5),
     w(THRUSTMASTER, 0xb677, "Thrustmaster T150", 900, 0, 1),
     w(THRUSTMASTER, 0xb67f, "Thrustmaster TMX", 900, 0, 1),
-    w(THRUSTMASTER, 0xb66e, "Thrustmaster T300RS", 1080, 0, 1),
+    w(THRUSTMASTER, 0xb66e, "Thrustmaster T300RS", 1080, 1, 0),
     w(THRUSTMASTER, 0xb669, "Thrustmaster TX", 900, 0, 1),
     w(THRUSTMASTER, 0xb696, "Thrustmaster T248", 900, 0, 1),
     w(THRUSTMASTER, 0xb684, "Thrustmaster T-GT", 1080, 0, 1),
@@ -323,12 +323,12 @@ btn_b=aux:2
     #[test]
     fn thrustmaster_face_buttons_do_not_collide_with_shift_paddles() {
         let t300 = lookup(0x044f, 0xb66e).unwrap();
-        assert_eq!(t300.paddles, Some((0, 1)));
+        assert_eq!(t300.paddles, Some((1, 0)));
         let b = WheelButtons::for_device(t300.vid, t300.pid);
         for face in [b.a, b.b, b.x, b.y, b.start, b.back] {
             assert!(
                 face != 0 && face != 1,
-                "Thrustmaster face/menu button {face} collided with shift paddles (0, 1)"
+                "Thrustmaster face/menu button {face} collided with shift paddles (1, 0)"
             );
         }
         assert_eq!((b.a, b.b, b.x, b.y, b.back, b.start), (5, 2, 4, 3, 6, 7));

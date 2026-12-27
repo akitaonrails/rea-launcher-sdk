@@ -9,6 +9,40 @@ the release), saying what to do and how to verify it; `sdk-bump` and the
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-27
+
+### Migration
+
+- **Hub launchers using `rea_launcher_native::feeder::Tuning`**: the struct
+  gained `pub ffb_invert: bool` (default `false`). Callers using
+  `..Tuning::default()` keep compiling with no change; hubs with a force
+  feedback setting can expose an `invert_ffb` toggle and forward it to
+  `Tuning::ffb_invert`.
+
+### Added
+
+- `rea_launcher_native::feeder::Tuning::ffb_invert`: flips the sign of the
+  shaped constant force channel (for wheel bases or Windows DirectInput
+  drivers whose force polarity is reversed, such as the Thrustmaster T300RS
+  in rea-teknoparrot-sega-series#17) while leaving unsigned hardware damper,
+  friction and pad rumble untouched.
+- `rea-launcher-ui` (`hub`, Settings page): automatically compacts row height
+  when a hub has more than nine settings rows so up to twelve rows fit inside
+  the 720-line canvas without overlapping the footer.
+
+### Fixed
+
+- `rea_launcher::wheel::known`: corrected Thrustmaster T300RS (`044f:b66e`)
+  default shift paddle indices to `(1, 0)` (DirectInput button 2 = right
+  paddle / shift up, button 1 = left paddle / shift down;
+  rea-teknoparrot-sega-series#17).
+- `rea-launcher-ui` (`hub`): rendered the running and error overlays in
+  `egui::Order::Foreground` areas so background hub buttons underneath never
+  steal clicks from `OK` or `Stop`, and skipped a `Support::Blocked` first
+  game on startup so Windows hubs open on a playable game instead of a
+  Linux-only title whose wheel settings are locked
+  (rea-teknoparrot-sega-series#17).
+
 ## [0.20.0] - 2026-12-22
 
 ### Migration

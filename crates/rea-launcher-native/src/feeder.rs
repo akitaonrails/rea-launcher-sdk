@@ -89,6 +89,11 @@ pub struct Tuning {
     pub lock: SteeringLock,
     /// Force feedback strength (1.0 = the game's).
     pub ffb_gain: f32,
+    /// Flip the sign of the constant force (for wheel bases or Windows
+    /// DirectInput drivers that report the steering motor backwards, such as
+    /// Thrustmaster T300RS in rea-teknoparrot-sega-series#17). Hardware
+    /// damper, friction and pad rumble stay unsigned.
+    pub ffb_invert: bool,
     /// The strength used instead of `ffb_gain` when the wheel driving is a
     /// direct-drive base ([`rea_launcher::wheel::known::direct_drive`]);
     /// `None` plays `ffb_gain` on every wheel (the player set a strength).
@@ -142,6 +147,7 @@ impl Default for Tuning {
             deadzone: 0.0,
             lock: SteeringLock::DEFAULT,
             ffb_gain: 1.0,
+            ffb_invert: false,
             direct_drive_gain: Some(f32::from(rea_launcher::ffb::DIRECT_DRIVE_STRENGTH) / 100.0),
             shaping: Shaping::GEARED,
             direct_drive_shaping: Shaping::DIRECT_DRIVE,
@@ -545,7 +551,11 @@ impl Fed {
             gain,
             &shaping,
         );
-        self.wire.force(game, frame)
+        let mut out = self.wire.force(game, frame);
+        if self.tuning.ffb_invert {
+            out.constant = -out.constant;
+        }
+        out
     }
 }
 
@@ -1215,6 +1225,19 @@ mod tests {
             Shaping::DIRECT_DRIVE
         );
         assert_eq!(Tuning::default().shaping_for(g29.0, g29.1), Shaping::GEARED);
+
+        let inverted = Tuning {
+            ffb_invert: true,
+            ..Tuning::default()
+        };
+        let mut f_inv = Fed::new(Box::new(io::sink()), Box::new(Plain), inverted);
+        f_inv.output("out 0 1 -10000");
+        f_inv.output("out 0 3 5000");
+        let out_inv = f_inv.force(&frame, g29.0, g29.1);
+        assert_eq!(out_inv.constant, 16.0 * 0.004, "constant force flipped");
+        assert_eq!(out_inv.damper, 0.05, "damper stays unsigned");
+        assert_eq!(out_inv.friction, 0.04, "friction stays unsigned");
+        assert_eq!(out_inv.rumble, 0.5, "rumble stays unsigned");
     }
 
     /// What reached the devices, in order.
