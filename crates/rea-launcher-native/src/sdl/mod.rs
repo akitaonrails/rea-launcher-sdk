@@ -123,6 +123,16 @@ impl Sdl {
         }
     }
 
+    /// Polls joysticks and gamepads so SDL refreshes their current axes
+    /// (DirectInput8 leaves newly opened axes at 0 until its first update).
+    fn update_devices(&self) {
+        // SAFETY: SDL is started (self exists).
+        unsafe {
+            sys::SDL_UpdateJoysticks();
+            sys::SDL_UpdateGamepads();
+        }
+    }
+
     /// Handles pending events and refreshes every device's state; true
     /// when a device was added or removed.
     fn pump_events(&self) -> bool {
@@ -137,9 +147,8 @@ impl Sdl {
                     changed = true;
                 }
             }
-            sys::SDL_UpdateJoysticks();
-            sys::SDL_UpdateGamepads();
         }
+        self.update_devices();
         changed
     }
 }
@@ -423,12 +432,26 @@ impl<'sdl> Devices<'sdl> {
         self.haptic = None;
         self.retry.clear();
         self.list.clear();
-        let all: Vec<Device> = self
+        let mut all: Vec<Device> = self
             .sdl
             .joystick_ids()
             .into_iter()
             .filter_map(Device::open)
             .collect();
+        if !all.is_empty() {
+            // DirectInput8 populates axis values on its first update pass
+            // rather than inside SDL_OpenJoystick. Refresh once so initial
+            // resting pedal positions are visible immediately on open/rescan.
+            self.sdl.update_devices();
+            for d in &mut all {
+                d.read();
+                if wheel::guess_pedals(&d.initial) == (None, None)
+                    && wheel::guess_pedals(&d.state) != (None, None)
+                {
+                    d.initial = d.state.clone();
+                }
+            }
+        }
         let shapes: Vec<DeviceShape> = all.iter().map(Device::shape).collect();
         self.skipped.clear();
         for (i, d) in all.into_iter().enumerate() {

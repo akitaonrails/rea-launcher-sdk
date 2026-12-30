@@ -664,24 +664,14 @@ fn run<B: Control + Send>(
             let fresh = profile
                 .as_ref()
                 .is_none_or(|p| p.wheel.vid != d.id.vid || p.wheel.pid != d.id.pid);
-            let has_saved = saved_cfgs
-                .iter()
-                .any(|(p, _)| (p.wheel.vid, p.wheel.pid) == (d.id.vid, d.id.pid));
-            let missing_pedals = !has_saved
-                && profile
-                    .as_ref()
-                    .is_some_and(|p| p.gas.is_none() && p.brake.is_none())
-                && d.state
-                    .axes
-                    .iter()
-                    .skip(1)
-                    .any(|v| v.unsigned_abs() > 24_000);
-            if fresh || missing_pedals {
+            if fresh {
                 let (mut resolved, buttons) =
                     resolve_wheel_profile(&d.id, &d.initial, &d.state, paddles, &saved_cfgs);
                 add_wheel_buttons(&mut resolved, &pads.map);
                 wheel_buttons = buttons;
                 profile = Some(resolved);
+            } else if let Some(p) = profile.as_mut() {
+                fill_missing_pedals(p, &d.state);
             }
             if let Some(p) = &profile {
                 let aux_state = p.aux.as_ref().and_then(|aux_id| {
@@ -951,6 +941,50 @@ fn best_pedal_sample<'a>(initial: &'a DeviceState, state: &'a DeviceState) -> &'
     state
 }
 
+/// Fills any missing gas or brake pedal on `profile` from resting axes
+/// beyond +/-24000 in `sample`, skipping `profile.steer_axis` and any wheel
+/// axis already bound to the other pedal. Returns true if either pedal was
+/// populated.
+fn fill_missing_pedals<B: Control>(profile: &mut WheelProfile<B>, sample: &DeviceState) -> bool {
+    if profile.gas.is_some() && profile.brake.is_some() {
+        return false;
+    }
+    let steer_axis = profile.steer_axis;
+    let existing = [profile.gas, profile.brake];
+    let used_wheel_axis = |axis: usize| {
+        existing
+            .into_iter()
+            .flatten()
+            .any(|(src, p)| src == Source::Wheel && p.axis == axis)
+    };
+    let mut candidates = sample
+        .axes
+        .iter()
+        .enumerate()
+        .filter(|&(axis, v)| {
+            axis != steer_axis && !used_wheel_axis(axis) && v.unsigned_abs() > 24_000
+        })
+        .map(|(axis, &v)| PedalAxis {
+            axis,
+            rest: if v > 0 { 32_767 } else { -32_768 },
+            peak: if v > 0 { -32_768 } else { 32_767 },
+        });
+    let mut changed = false;
+    if profile.gas.is_none()
+        && let Some(gas) = candidates.next()
+    {
+        profile.gas = Some((Source::Wheel, gas));
+        changed = true;
+    }
+    if profile.brake.is_none()
+        && let Some(brake) = candidates.next()
+    {
+        profile.brake = Some((Source::Wheel, brake));
+        changed = true;
+    }
+    changed
+}
+
 /// Builds the wheel profile and button table for `id`: prefers the first
 /// matching saved `wheel.ini` (per-launcher, then shared), keeping its
 /// calibrated steer/gas/brake axes and any `btn_*` overrides, falling back
@@ -968,11 +1002,7 @@ fn resolve_wheel_profile<B: Control>(
     {
         let mut profile = saved_profile.clone();
         profile.wheel = id.clone();
-        if profile.gas.is_none() && profile.brake.is_none() {
-            let (gas, brake) = guess_pedals(best_pedal_sample(initial, state));
-            profile.gas = gas.map(|p| (Source::Wheel, p));
-            profile.brake = brake.map(|p| (Source::Wheel, p));
-        }
+        fill_missing_pedals(&mut profile, best_pedal_sample(initial, state));
         let buttons = WheelButtons::from_cfg(id.vid, id.pid, saved_text);
         return (profile, buttons);
     }
@@ -1457,5 +1487,84 @@ btn_exit=wheel:8
         );
         assert_eq!(buttons.start, 9);
         assert_eq!(buttons.back, 8);
+    }
+
+    #[test]
+    fn fill_missing_pedals_recovers_staggered_axes_and_partial_saved_profiles() {
+        let g29 = DeviceId {
+            name: "Logitech G29 Driving Force Racing Wheel".into(),
+            vid: 0x046d,
+            pid: 0xc24f,
+            guid: "030000006d0400004fc2000000000000".into(),
+        };
+        let zeros = DeviceState {
+            axes: vec![0, 0, 0, 0],
+            buttons: vec![false; 25],
+        };
+        let mut profile = WheelProfile::<NoButtons>::guess(g29.clone(), &zeros, None);
+        assert_eq!((profile.gas, profile.brake), (None, None));
+
+        // DirectInput reports gas resting first, brake on a later poll.
+        let gas_only = DeviceState {
+            axes: vec![0, 32_767, 0, 0],
+            buttons: vec![false; 25],
+        };
+        assert!(fill_missing_pedals(&mut profile, &gas_only));
+        assert_eq!(
+            profile.gas,
+            Some((
+                Source::Wheel,
+                PedalAxis {
+                    axis: 1,
+                    rest: 32_767,
+                    peak: -32_768,
+                }
+            ))
+        );
+        assert_eq!(profile.brake, None);
+
+        let gas_and_brake = DeviceState {
+            axes: vec![0, 32_767, 32_767, 32_767],
+            buttons: vec![false; 25],
+        };
+        assert!(fill_missing_pedals(&mut profile, &gas_and_brake));
+        assert_eq!(profile.gas.map(|(_, p)| p.axis), Some(1));
+        assert_eq!(
+            profile.brake,
+            Some((
+                Source::Wheel,
+                PedalAxis {
+                    axis: 2,
+                    rest: 32_767,
+                    peak: -32_768,
+                }
+            ))
+        );
+        assert!(!fill_missing_pedals(&mut profile, &gas_and_brake));
+
+        // A saved wheel.ini with a custom steer axis and only gas saved fills
+        // brake from the remaining resting axis without touching steer or gas.
+        let ini = "\
+wheel_name=Logitech G29
+wheel_vid=046d
+wheel_pid=c24f
+steer_axis=1
+gas_device=wheel
+gas_axis=3
+gas_rest=32767
+gas_peak=-32768
+";
+        let saved = (
+            WheelProfile::<NoButtons>::from_cfg(ini).unwrap(),
+            ini.to_string(),
+        );
+        let live = DeviceState {
+            axes: vec![32_767, 0, 32_767, 32_767],
+            buttons: vec![false; 25],
+        };
+        let (resolved, _) = resolve_wheel_profile(&g29, &zeros, &live, None, &[saved]);
+        assert_eq!(resolved.steer_axis, 1);
+        assert_eq!(resolved.gas.map(|(_, p)| p.axis), Some(3));
+        assert_eq!(resolved.brake.map(|(_, p)| p.axis), Some(0));
     }
 }
